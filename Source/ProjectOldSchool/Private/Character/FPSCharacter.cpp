@@ -1,0 +1,175 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "Character/FPSCharacter.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Weapon/WeaponDataAsset.h"
+#include "Weapon/WeaponBase.h"
+
+// Sets default values
+AFPSCharacter::AFPSCharacter()
+{
+ 	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
+	PrimaryActorTick.bCanEverTick = false;
+
+    // 1. 1인칭 카메라 생성 및 캡슐에 부착
+    FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
+    FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
+    FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, 64.f)); // 눈높이 설정
+    FirstPersonCamera->bUsePawnControlRotation = true; // 마우스 상하 회전에 따라 카메라 회전
+
+    // 2. 1인칭 팔 메시 생성 및 카메라에 부착
+    FirstPersonArm = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonArm"));
+    FirstPersonArm->SetupAttachment(FirstPersonCamera);
+    FirstPersonArm->SetCastShadow(false); // 1인칭 팔 그림자 비활성화
+    FirstPersonArm->bOnlyOwnerSee = true; // 멀티플레이 확장 시 본인에게만 보이도록 설정
+    FirstPersonArm->SetRelativeLocation(FVector(0.f, 0.f, -150.f)); // 에디터 뷰포트에서 세부 위치 조정
+
+    // 기본 3인칭 Mesh는 1인칭 시야 방해 방지를 위해 숨김 처리
+    GetMesh()->SetOwnerNoSee(true);
+}
+
+// Called when the game starts or when spawned
+void AFPSCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	
+    // Enhanced Input Mapping Context 등록
+    if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
+    {
+        if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
+        {
+            if (DefaultMappingContext)
+            {
+                Subsystem->AddMappingContext(DefaultMappingContext, 0);
+            }
+        }
+    }
+
+    // DefaultWeapons 배열에 등록된 무기들을 미리 스폰해 소켓에 부착
+    for (UWeaponDataAsset* WeaponData : DefaultWeapons)
+    {
+        if (!WeaponData) continue;
+
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.Owner = this;
+        SpawnParams.Instigator = this;
+
+        AWeaponBase* NewWeapon = GetWorld()->SpawnActor<AWeaponBase>(AWeaponBase::StaticClass(), SpawnParams);
+        if (NewWeapon)
+        {
+            NewWeapon->InitializeWeapon(WeaponData, this, FirstPersonArm);
+            NewWeapon->AttachToComponent(
+                FirstPersonArm,
+                FAttachmentTransformRules::SnapToTargetNotIncludingScale,
+                WeaponData->AttachSocketName
+            );
+            NewWeapon->SetActorHiddenInGame(true);
+
+            SpawnedWeapons.Add(NewWeapon);
+        }
+    }
+
+    // 시작 시 1번 슬롯(인덱스 0: 주먹) 기본 장착
+    if (SpawnedWeapons.Num() > 0)
+    {
+        EquipWeapon(0);
+    }
+}
+
+// Called every frame
+void AFPSCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+}
+
+// Called to bind functionality to input
+void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+
+    if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+    {
+        // 이동 및 시점
+        if (MoveAction)
+            EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AFPSCharacter::Move);
+
+        if (LookAction)
+            EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AFPSCharacter::Look);
+
+        // 점프
+        if (JumpAction)
+        {
+            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
+            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+        }
+
+        // 공격 (연사 무기를 위해 Triggered 사용, WeaponBase 내부에서 FireRate로 제어)
+        if (FireAction)
+            EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Triggered, this, &AFPSCharacter::FireWeapon);
+
+        // 1~3번 무기 교체
+        if (Slot1Action)
+            EnhancedInputComponent->BindAction(Slot1Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot1);
+
+        if (Slot2Action)
+            EnhancedInputComponent->BindAction(Slot2Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot2);
+
+        if (Slot3Action)
+            EnhancedInputComponent->BindAction(Slot3Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot3);
+    }
+}
+
+void AFPSCharacter::Move(const FInputActionValue& Value)
+{
+    const FVector2D MovementVector = Value.Get<FVector2D>();
+
+    if (Controller != nullptr)
+    {
+        AddMovementInput(GetActorForwardVector(), MovementVector.Y);
+        AddMovementInput(GetActorRightVector(), MovementVector.X);
+    }
+}
+
+void AFPSCharacter::Look(const FInputActionValue& Value)
+{
+    const FVector2D LookAxisVector = Value.Get<FVector2D>();
+
+    if (Controller != nullptr)
+    {
+        AddControllerYawInput(LookAxisVector.X);
+        AddControllerPitchInput(LookAxisVector.Y);
+    }
+}
+
+void AFPSCharacter::FireWeapon()
+{
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->Fire();
+    }
+}
+
+void AFPSCharacter::EquipSlot1() { EquipWeapon(0); }
+void AFPSCharacter::EquipSlot2() { EquipWeapon(1); }
+void AFPSCharacter::EquipSlot3() { EquipWeapon(2); }
+
+void AFPSCharacter::EquipWeapon(int32 SlotIndex)
+{
+    if (!SpawnedWeapons.IsValidIndex(SlotIndex)) return;
+    if (CurrentWeapon == SpawnedWeapons[SlotIndex]) return;
+
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->SetActorHiddenInGame(true);
+    }
+
+    CurrentWeapon = SpawnedWeapons[SlotIndex];
+    CurrentWeapon->SetActorHiddenInGame(false);
+    CurrentWeapon->PlayEquipAnimation();
+}
