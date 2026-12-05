@@ -6,6 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
 #include "DrawDebugHelpers.h"
 
 // Sets default values
@@ -24,28 +25,143 @@ void AWeaponBase::InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn,
     OwnerPawn = InOwnerPawn;
     OwnerArmMesh = InArmMesh;
 
-    if (WeaponData && WeaponData->WeaponMesh)
+    if (WeaponData)
     {
         MeshComp->SetSkeletalMesh(WeaponData->WeaponMesh);
+        bIsUnlocked = WeaponData->bUnlockedByDefault; // 데이터 에셋 설정에 따라 초기 해금 결정
+
+        if (WeaponData->bUsesAmmo)
+        {
+            CurrentMagAmmo = WeaponData->MagazineCapacity;
+            ReserveAmmo = WeaponData->MaxReserveAmmo / 2; // 시작 시 절반 지급 (원하는 대로 조정)
+        }
     }
     else
     {
-        // 주먹(맨손)인 경우 무기 메시 숨김
         MeshComp->SetSkeletalMesh(nullptr);
     }
+
+    BroadcastAmmoUpdate();
 }
+
+void AWeaponBase::UnlockWeapon()
+{
+    bIsUnlocked = true;
+}
+
 
 void AWeaponBase::Fire()
 {
-    if (!WeaponData || !OwnerPawn) return;
+    if (!WeaponData || !OwnerPawn || bIsReloading) return;
 
     // 연사 속도(FireRate) 체크
     const float CurrentTime = GetWorld()->GetTimeSeconds();
     if (CurrentTime - LastFireTime < WeaponData->FireRate) return;
+
+    // 탄약 사용 무기일 경우 잔탄 체크
+    if (WeaponData->bUsesAmmo)
+    {
+        if (CurrentMagAmmo <= 0)
+        {
+            // 탄창이 비었으면 자동 재장전 시도 (또는 빈 총 소리 재생)
+            StartReload();
+            return;
+        }
+
+        CurrentMagAmmo--;
+        BroadcastAmmoUpdate();
+    }
+
     LastFireTime = CurrentTime;
 
     PlayFireAnimation();
     PerformHitscan();
+}
+
+void AWeaponBase::StartReload()
+{
+    if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading) return;
+    if (CurrentMagAmmo >= WeaponData->MagazineCapacity || ReserveAmmo <= 0) return;
+
+    bIsReloading = true;
+    PlayReloadAnimation();
+
+    GetWorldTimerManager().SetTimer(
+        ReloadTimerHandle,
+        this,
+        &AWeaponBase::FinishReload,
+        WeaponData->ReloadDuration,
+        false
+    );
+}
+
+void AWeaponBase::CancelReload()
+{
+    if (bIsReloading)
+    {
+        GetWorldTimerManager().ClearTimer(ReloadTimerHandle);
+        bIsReloading = false;
+    }
+}
+
+void AWeaponBase::FinishReload()
+{
+    bIsReloading = false;
+    if (!WeaponData) return;
+
+    const int32 NeededAmmo = WeaponData->MagazineCapacity - CurrentMagAmmo;
+    const int32 AmmoToReload = FMath::Min(NeededAmmo, ReserveAmmo);
+
+    CurrentMagAmmo += AmmoToReload;
+    ReserveAmmo -= AmmoToReload;
+
+    BroadcastAmmoUpdate();
+}
+void AWeaponBase::AddReserveAmmo(int32 Amount)
+{
+    if (!WeaponData || !WeaponData->bUsesAmmo || Amount <= 0) return;
+
+    ReserveAmmo = FMath::Clamp(ReserveAmmo + Amount, 0, WeaponData->MaxReserveAmmo);
+    BroadcastAmmoUpdate();
+}
+
+void AWeaponBase::PlayEquipAnimation()
+{
+    if (WeaponData && WeaponData->ArmEquipMontage && OwnerArmMesh)
+    {
+        if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
+        {
+            ArmAnimInst->Montage_Play(WeaponData->ArmEquipMontage);
+        }
+    }
+    BroadcastAmmoUpdate();
+}
+
+void AWeaponBase::PlayReloadAnimation()
+{
+    if (!WeaponData) return;
+
+    if (WeaponData->ArmReloadMontage && OwnerArmMesh)
+    {
+        if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
+        {
+            ArmAnimInst->Montage_Play(WeaponData->ArmReloadMontage);
+        }
+    }
+
+    if (WeaponData->WeaponReloadMontage && MeshComp && MeshComp->GetSkeletalMeshAsset())
+    {
+        if (UAnimInstance* WeaponAnimInst = MeshComp->GetAnimInstance())
+        {
+            WeaponAnimInst->Montage_Play(WeaponData->WeaponReloadMontage);
+        }
+    }
+}
+
+void AWeaponBase::BroadcastAmmoUpdate()
+{
+    const bool bUses = WeaponData ? WeaponData->bUsesAmmo : false;
+    OnAmmoChanged.Broadcast(CurrentMagAmmo, ReserveAmmo, bUses);
 }
 
 void AWeaponBase::PerformHitscan()
@@ -125,18 +241,6 @@ void AWeaponBase::PlayFireAnimation()
         }
     }
 }
-
-void AWeaponBase::PlayEquipAnimation()
-{
-    if (WeaponData && WeaponData->ArmEquipMontage && OwnerArmMesh)
-    {
-        if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
-        {
-            ArmAnimInst->Montage_Play(WeaponData->ArmEquipMontage);
-        }
-    }
-}
-
 
 
 // Called when the game starts or when spawned

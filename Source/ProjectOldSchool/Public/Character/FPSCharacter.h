@@ -95,9 +95,16 @@ public:
     UFUNCTION(BlueprintPure, Category = "Weapons")
     AWeaponBase* GetCurrentWeapon() const { return CurrentWeapon; }
 
+    UFUNCTION(BlueprintPure, Category = "Weapons")
+    AWeaponBase* FindWeaponByData(UWeaponDataAsset* TargetData) const;
+
     // 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
     DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnWeaponEquippedSignature OnWeaponEquipped;
+
+    // 필드에서 무기를 습득했을 때 호출 (이미 보유 중이면 탄약만 추가)
+    UFUNCTION(BlueprintCallable, Category = "Weapons")
+    bool PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo = 0);
 };

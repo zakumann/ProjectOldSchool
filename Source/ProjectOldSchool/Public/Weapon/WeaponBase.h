@@ -9,6 +9,9 @@
 class USkeletalMeshComponent;
 class UWeaponDataAsset;
 
+// UI 갱신용 델리게이트 (현재 탄창 탄약, 예비 탄약, 탄약 사용 여부)
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnAmmoChangedSignature, int32, CurrentMagAmmo, int32, ReserveAmmo, bool, bUsesAmmo);
+
 UCLASS()
 class PROJECTOLDSCHOOL_API AWeaponBase : public AActor
 {
@@ -19,8 +22,34 @@ public:
 	AWeaponBase();
 
 	void InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn, USkeletalMeshComponent* InArmMesh);
+
 	virtual void Fire();
+	virtual void StartReload();
+	void CancelReload(); // 무기 교체 시 재장전 중단용
 	void PlayEquipAnimation(); // 무기 교체 시 호출
+
+	// 탄약 추가 (탄약 아이템 획득 시 사용)
+	UFUNCTION(BlueprintCallable, Category = "Ammo")
+	void AddReserveAmmo(int32 Amount);
+
+	UFUNCTION(BlueprintCallable, Category = "Weapons")
+	void UnlockWeapon();
+
+	// UI 바인딩용 Getter 및 델리게이트
+	UPROPERTY(BlueprintAssignable, Category = "Events")
+	FOnAmmoChangedSignature OnAmmoChanged;
+
+	UFUNCTION(BlueprintPure, Category = "Ammo")
+	int32 GetCurrentMagAmmo() const { return CurrentMagAmmo; }
+
+	UFUNCTION(BlueprintPure, Category = "Ammo")
+	int32 GetReserveAmmo() const { return ReserveAmmo; }
+
+	UFUNCTION(BlueprintPure, Category = "Ammo")
+	bool IsReloading() const { return bIsReloading; }
+
+	UFUNCTION(BlueprintPure, Category = "Weapons")
+	bool IsUnlocked() const { return bIsUnlocked; }
 
 	// 데이터 접근용 Getter
 	UWeaponDataAsset* GetWeaponData() const { return WeaponData; }
@@ -41,10 +70,23 @@ protected:
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> OwnerArmMesh;
 
+	// --- 탄약 상태 ---
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
+	int32 CurrentMagAmmo = 0;
 
-	UPROPERTY()
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
+	int32 ReserveAmmo = 0;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
+	bool bIsUnlocked = false;
+
+	bool bIsReloading = false;
 	float LastFireTime = -999.f;
+	FTimerHandle ReloadTimerHandle;
 
 	void PerformHitscan();
 	void PlayFireAnimation();
+	void PlayReloadAnimation();
+	void FinishReload();
+	void BroadcastAmmoUpdate();
 };

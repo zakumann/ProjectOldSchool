@@ -113,6 +113,9 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
         if (FireAction)
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Triggered, this, &AFPSCharacter::FireWeapon);
 
+        if (ReloadAction)
+            EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &AFPSCharacter::ReloadWeapon);
+
         // 1~3번 무기 교체
         if (Slot1Action)
             EnhancedInputComponent->BindAction(Slot1Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot1);
@@ -155,6 +158,14 @@ void AFPSCharacter::FireWeapon()
     }
 }
 
+void AFPSCharacter::ReloadWeapon()
+{
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->StartReload();
+    }
+}
+
 void AFPSCharacter::EquipSlot1() { EquipWeapon(0); }
 void AFPSCharacter::EquipSlot2() { EquipWeapon(1); }
 void AFPSCharacter::EquipSlot3() { EquipWeapon(2); }
@@ -162,14 +173,71 @@ void AFPSCharacter::EquipSlot3() { EquipWeapon(2); }
 void AFPSCharacter::EquipWeapon(int32 SlotIndex)
 {
     if (!SpawnedWeapons.IsValidIndex(SlotIndex)) return;
-    if (CurrentWeapon == SpawnedWeapons[SlotIndex]) return;
+
+    AWeaponBase* TargetWeapon = SpawnedWeapons[SlotIndex];
+    if (!TargetWeapon || !TargetWeapon->IsUnlocked()) return;
+    if (CurrentWeapon == TargetWeapon) return;
 
     if (CurrentWeapon)
     {
+		CurrentWeapon->CancelReload(); // 무기 교체 시 재장전 중단
         CurrentWeapon->SetActorHiddenInGame(true);
     }
 
     CurrentWeapon = SpawnedWeapons[SlotIndex];
     CurrentWeapon->SetActorHiddenInGame(false);
     CurrentWeapon->PlayEquipAnimation();
+
+    // UI에 무기가 바뀌었음을 알림
+    OnWeaponEquipped.Broadcast(CurrentWeapon);
+}
+
+
+bool AFPSCharacter::PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo)
+{
+    if (!WeaponToUnlock) return false;
+
+    for (int32 i = 0; i < SpawnedWeapons.Num(); ++i)
+    {
+        AWeaponBase* Weapon = SpawnedWeapons[i];
+        if (Weapon && Weapon->GetWeaponData() == WeaponToUnlock)
+        {
+            // 1. 아직 없는 무기라면 -> 해금 후 즉시 장착!
+            if (!Weapon->IsUnlocked())
+            {
+                Weapon->UnlockWeapon();
+                if (BonusAmmo > 0)
+                {
+                    Weapon->AddReserveAmmo(BonusAmmo);
+                }
+                EquipWeapon(i);
+                return true;
+            }
+
+            // 2. 이미 보유한 무기라면 -> 탄약 픽업처럼 예비 탄약만 보충
+            if (WeaponToUnlock->bUsesAmmo && Weapon->GetReserveAmmo() < WeaponToUnlock->MaxReserveAmmo)
+            {
+                Weapon->AddReserveAmmo(BonusAmmo > 0 ? BonusAmmo : WeaponToUnlock->MagazineCapacity);
+                return true;
+            }
+
+            return false; // 이미 무기도 있고 탄약도 가득 찬 상태
+        }
+    }
+    return false;
+}
+
+
+AWeaponBase* AFPSCharacter::FindWeaponByData(UWeaponDataAsset* TargetData) const
+{
+    if (!TargetData) return nullptr;
+
+    for (AWeaponBase* Weapon : SpawnedWeapons)
+    {
+        if (Weapon && Weapon->GetWeaponData() == TargetData)
+        {
+            return Weapon;
+        }
+    }
+    return nullptr;
 }
