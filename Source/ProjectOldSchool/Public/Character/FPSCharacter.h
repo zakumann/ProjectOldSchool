@@ -54,6 +54,9 @@ protected:
     TObjectPtr<UInputAction> FireAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> ReloadAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
     TObjectPtr<UInputAction> Slot1Action;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
@@ -76,6 +79,7 @@ protected:
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);
     void FireWeapon();
+    void ReloadWeapon();
 
     void EquipSlot1();
     void EquipSlot2();
@@ -87,4 +91,13 @@ public:
     void EquipWeapon(int32 SlotIndex);
     USkeletalMeshComponent* GetFirstPersonArm() const { return FirstPersonArm; }
 
+    // UI에서 현재 장착된 무기를 참조할 수 있도록 Getter 추가
+    UFUNCTION(BlueprintPure, Category = "Weapons")
+    AWeaponBase* GetCurrentWeapon() const { return CurrentWeapon; }
+
+    // 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
+    DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
+    FOnWeaponEquippedSignature OnWeaponEquipped;
 };
