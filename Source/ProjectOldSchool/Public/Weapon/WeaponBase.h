@@ -12,6 +12,8 @@ class UWeaponDataAsset;
 // UI 갱신용 델리게이트 (현재 탄창 탄약, 예비 탄약, 탄약 사용 여부)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnAmmoChangedSignature, int32, CurrentMagAmmo, int32, ReserveAmmo, bool, bUsesAmmo);
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyHitSignature);
+
 UCLASS()
 class PROJECTOLDSCHOOL_API AWeaponBase : public AActor
 {
@@ -38,6 +40,9 @@ public:
 	// UI 바인딩용 Getter 및 델리게이트
 	UPROPERTY(BlueprintAssignable, Category = "Events")
 	FOnAmmoChangedSignature OnAmmoChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Events")
+	FOnEnemyHitSignature OnEnemyHit;
 
 	UFUNCTION(BlueprintPure, Category = "Ammo")
 	int32 GetCurrentMagAmmo() const { return CurrentMagAmmo; }
@@ -83,6 +88,10 @@ protected:
 	bool bIsReloading = false;
 	float LastFireTime = -999.f;
 	FTimerHandle ReloadTimerHandle;
+
+	//Effects and sounds
+	void PlayFireEffects();
+	void SpawnImpactEffects(const FHitResult& HitResult);
 
 	void PerformHitscan();
 	void PlayFireAnimation();

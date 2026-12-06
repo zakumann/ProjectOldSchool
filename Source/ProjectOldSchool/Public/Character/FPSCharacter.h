@@ -14,6 +14,10 @@ class UWeaponDataAsset;
 class AWeaponBase;
 struct FInputActionValue;
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDamageTakenDirectionSignature, float, DamageAngleDegrees);
+
+
 UCLASS()
 class PROJECTOLDSCHOOL_API AFPSCharacter : public ACharacter
 {
@@ -75,6 +79,12 @@ protected:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
     TObjectPtr<AWeaponBase> CurrentWeapon;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+    float MaxHealth = 100.f;
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
+    float CurrentHealth;
+
     // --- 입력 콜백 함수 ---
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);
@@ -87,6 +97,8 @@ protected:
 public:	
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
+
+    virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 
     void EquipWeapon(int32 SlotIndex);
     USkeletalMeshComponent* GetFirstPersonArm() const { return FirstPersonArm; }
@@ -103,6 +115,18 @@ public:
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnWeaponEquippedSignature OnWeaponEquipped;
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
+    FOnHealthChangedSignature OnHealthChanged;
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
+    FOnDamageTakenDirectionSignature OnDamageTakenDirection;
+
+    UFUNCTION(BlueprintPure, Category = "Stats")
+    float GetCurrentHealth() const { return CurrentHealth; }
+
+    UFUNCTION(BlueprintPure, Category = "Stats")
+    float GetMaxHealth() const { return MaxHealth; }
 
     // 필드에서 무기를 습득했을 때 호출 (이미 보유 중이면 탄약만 추가)
     UFUNCTION(BlueprintCallable, Category = "Weapons")

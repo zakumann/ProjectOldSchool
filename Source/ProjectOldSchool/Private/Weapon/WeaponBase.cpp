@@ -8,6 +8,9 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "DrawDebugHelpers.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Character/EnemyBase.h"
 
 // Sets default values
 AWeaponBase::AWeaponBase()
@@ -63,7 +66,11 @@ void AWeaponBase::Fire()
     {
         if (CurrentMagAmmo <= 0)
         {
-            // 탄창이 비었으면 자동 재장전 시도 (또는 빈 총 소리 재생)
+            // 빈 총 소리 재생 후 자동 재장전
+            if (WeaponData->EmptyDryFireSound)
+            {
+                UGameplayStatics::PlaySoundAtLocation(this, WeaponData->EmptyDryFireSound, GetActorLocation());
+            }
             StartReload();
             return;
         }
@@ -75,8 +82,11 @@ void AWeaponBase::Fire()
     LastFireTime = CurrentTime;
 
     PlayFireAnimation();
+    PlayFireEffects();
     PerformHitscan();
 }
+
+
 
 void AWeaponBase::StartReload()
 {
@@ -86,6 +96,12 @@ void AWeaponBase::StartReload()
     bIsReloading = true;
     PlayReloadAnimation();
 
+    // 재장전 사운드 재생
+    if (WeaponData->ReloadSound)
+    {
+        UGameplayStatics::PlaySoundAtLocation(this, WeaponData->ReloadSound, GetActorLocation());
+    }
+
     GetWorldTimerManager().SetTimer(
         ReloadTimerHandle,
         this,
@@ -93,6 +109,53 @@ void AWeaponBase::StartReload()
         WeaponData->ReloadDuration,
         false
     );
+}
+
+void AWeaponBase::PlayFireEffects()
+{
+    if (!WeaponData) return;
+
+    // 1. 격발음(또는 주먹 휘두르는 소리) 재생
+    if (WeaponData->FireSound)
+    {
+        UGameplayStatics::PlaySoundAtLocation(this, WeaponData->FireSound, GetActorLocation());
+    }
+
+    // 2. 총구 화염(Muzzle Flash) 나이아가라 파티클 스폰
+    if (WeaponData->MuzzleFlashVFX && MeshComp && MeshComp->GetSkeletalMeshAsset())
+    {
+        UNiagaraFunctionLibrary::SpawnSystemAttached(
+            WeaponData->MuzzleFlashVFX,
+            MeshComp,
+            WeaponData->MuzzleSocketName,
+            FVector::ZeroVector,
+            FRotator::ZeroRotator,
+            EAttachLocation::SnapToTarget,
+            true // 파티클 재생 종료 시 자동 소멸
+        );
+    }
+}
+
+void AWeaponBase::SpawnImpactEffects(const FHitResult& HitResult)
+{
+    if (!WeaponData) return;
+
+    // 맞은 대상이 적(AEnemyBase)인지 확인해 혈흔 vs 벽 스파크 분기
+    const bool bHitEnemy = HitResult.GetActor() && HitResult.GetActor()->IsA(AEnemyBase::StaticClass());
+    UNiagaraSystem* SelectedVFX = bHitEnemy ? WeaponData->FleshImpactVFX : WeaponData->DefaultImpactVFX;
+
+    if (SelectedVFX)
+    {
+        // 피격 표면의 수직 방향(ImpactNormal)으로 파티클이 튀도록 회전값 계산
+        const FRotator ImpactRotation = HitResult.ImpactNormal.Rotation();
+
+        UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+            GetWorld(),
+            SelectedVFX,
+            HitResult.ImpactPoint,
+            ImpactRotation
+        );
+    }
 }
 
 void AWeaponBase::CancelReload()
@@ -177,6 +240,8 @@ void AWeaponBase::PerformHitscan()
     QueryParams.AddIgnoredActor(this);
     QueryParams.AddIgnoredActor(OwnerPawn);
 
+    bool bHitAnyEnemy = false; // 산탄총 중복 호출 방지 플래그
+
     // 펠릿 수만큼 반복 (주먹/권총 1회, 산탄총 N회)
     for (int32 i = 0; i < WeaponData->PelletCount; ++i)
     {
@@ -205,6 +270,13 @@ void AWeaponBase::PerformHitscan()
 
         if (bHit && HitResult.GetActor())
         {
+            SpawnImpactEffects(HitResult);
+
+            if (HitResult.GetActor()->IsA(AEnemyBase::StaticClass()))
+            {
+                bHitAnyEnemy = true;
+            }
+
             UGameplayStatics::ApplyPointDamage(
                 HitResult.GetActor(),
                 WeaponData->Damage,
@@ -215,6 +287,12 @@ void AWeaponBase::PerformHitscan()
                 UDamageType::StaticClass()
             );
         }
+    }
+
+    // 한 번의 사격에서 적을 한 명이라도 맞췄다면 히트마커 이벤트 발송
+    if (bHitAnyEnemy)
+    {
+        OnEnemyHit.Broadcast();
     }
 }
 

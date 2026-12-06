@@ -37,7 +37,8 @@ AFPSCharacter::AFPSCharacter()
 void AFPSCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-	
+    CurrentHealth = MaxHealth;
+
     // Enhanced Input Mapping Context 등록
     if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
     {
@@ -240,4 +241,44 @@ AWeaponBase* AFPSCharacter::FindWeaponByData(UWeaponDataAsset* TargetData) const
         }
     }
     return nullptr;
+}
+
+float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+    if (CurrentHealth <= 0.f || DamageAmount <= 0.f) return 0.f;
+
+    const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+    CurrentHealth = FMath::Clamp(CurrentHealth - ActualDamage, 0.f, MaxHealth);
+
+    // 1. 체력 UI 갱신 알림
+    OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
+
+    // 2. 피격 방향 각도 계산 (공격자 액터가 있을 경우)
+    AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
+    if (Attacker)
+    {
+        FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+        FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+        FVector Right = GetActorRightVector().GetSafeNormal2D();
+
+        // 내적(앞/뒤)과 외적 부호(좌/우)를 이용해 -180 ~ +180도 각도 산출
+        // 0도 = 정면, +90도 = 우측, -90도 = 좌측, ±180도 = 후면
+        const float ForwardDot = FVector::DotProduct(Forward, ToAttacker);
+        const float RightDot = FVector::DotProduct(Right, ToAttacker);
+        const float AngleRad = FMath::Atan2(RightDot, ForwardDot);
+        const float AngleDeg = FMath::RadiansToDegrees(AngleRad);
+
+        OnDamageTakenDirection.Broadcast(AngleDeg);
+    }
+
+    if (CurrentHealth <= 0.f)
+    {
+        // 플레이어 사망 처리 (입력 비활성화 등)
+        if (APlayerController* PC = Cast<APlayerController>(Controller))
+        {
+            DisableInput(PC);
+        }
+    }
+
+    return ActualDamage;
 }

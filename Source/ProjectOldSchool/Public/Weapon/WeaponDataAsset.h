@@ -9,6 +9,8 @@
 class USkeletalMesh;
 class UAnimMontage;
 class UAnimSequence;
+class UNiagaraSystem;
+class USoundBase;
 
 UENUM(BlueprintType)
 enum class EWeaponType : uint8
@@ -87,6 +89,29 @@ public:
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation", meta = (EditCondition = "bUsesAmmo"))
     TObjectPtr<UAnimMontage> WeaponReloadMontage; // 총기 자체 재장전 몽타주
+
+    // --- 사운드 (Audio) ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|Audio")
+    TObjectPtr<USoundBase> FireSound; // 격발음 (주먹은 휘두르는 바람 소리)
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|Audio")
+    TObjectPtr<USoundBase> EmptyDryFireSound; // 탄약이 0발일 때 찰칵거리는 소리
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|Audio")
+    TObjectPtr<USoundBase> ReloadSound; // 재장전 효과음
+
+    // --- 비주얼 이펙트 (Niagara VFX) ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    FName MuzzleSocketName = FName("MuzzleSocket"); // 총기 메시의 총구 소켓 이름
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    TObjectPtr<UNiagaraSystem> MuzzleFlashVFX; // 총구 화염 (주먹은 None)
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    TObjectPtr<UNiagaraSystem> DefaultImpactVFX; // 벽/바닥 피격 시 스파크 및 먼지
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    TObjectPtr<UNiagaraSystem> FleshImpactVFX; // 적(EnemyBase) 피격 시 혈흔 이펙트
 
     // --- 무기별 기본 자세 (Idle / Walk) ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Locomotion")
