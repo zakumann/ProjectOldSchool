@@ -9,6 +9,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "Weapon/WeaponBase.h"
+#include "HUD/PlayerHUDWidget.h"
 
 // Sets default values
 AFPSCharacter::AFPSCharacter()
@@ -79,6 +80,23 @@ void AFPSCharacter::BeginPlay()
     if (SpawnedWeapons.Num() > 0)
     {
         EquipWeapon(0);
+    }
+
+    // --- PlayerHUDWidget 생성 및 뷰포트 추가 ---
+    if (PlayerHUDWidgetClass)
+    {
+        if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
+        {
+            // 로컬 플레이어 화면에만 UI 생성
+            if (PlayerController->IsLocalController())
+            {
+                PlayerHUDWidget = CreateWidget<UPlayerHUDWidget>(PlayerController, PlayerHUDWidgetClass);
+                if (PlayerHUDWidget)
+                {
+                    PlayerHUDWidget->AddToViewport();
+                }
+            }
+        }
     }
 }
 
@@ -177,22 +195,53 @@ void AFPSCharacter::EquipWeapon(int32 SlotIndex)
 
     AWeaponBase* TargetWeapon = SpawnedWeapons[SlotIndex];
     if (!TargetWeapon || !TargetWeapon->IsUnlocked()) return;
-    if (CurrentWeapon == TargetWeapon) return;
+
+    // 이미 장착 중인 무기거나, 방금 그 무기로 교체 중이면 무시
+    if (CurrentWeapon == TargetWeapon && !bIsSwappingWeapon) return;
+    if (bIsSwappingWeapon && PendingWeaponSlotIndex == SlotIndex) return;
+
+    PendingWeaponSlotIndex = SlotIndex;
+
+    // 1. 현재 들고 있는 무기가 있다면 즉시 바꾸지 않고 집어넣는 과정 먼저 실행
+    if (CurrentWeapon)
+    {
+        bIsSwappingWeapon = true;
+        CurrentWeapon->PlayUnequipAnimation();
+
+        const float UnequipTime = CurrentWeapon->GetWeaponData() ? CurrentWeapon->GetWeaponData()->UnequipDuration : 0.25f;
+		GetWorldTimerManager().ClearTimer(WeaponSwapTimerHandle);
+        GetWorldTimerManager().SetTimer(WeaponSwapTimerHandle, this, &AFPSCharacter::FinishWeaponSwap, UnequipTime, false);
+    }
+    else
+    {
+		// 2. 현재 무기가 없으면 바로 장착
+		FinishWeaponSwap();
+    }
+}
+
+void AFPSCharacter::FinishWeaponSwap()
+{
+    bIsSwappingWeapon = false;
+
+    if (!SpawnedWeapons.IsValidIndex(PendingWeaponSlotIndex)) return;
+    AWeaponBase* TargetWeapon = SpawnedWeapons[PendingWeaponSlotIndex];
+    if (!TargetWeapon) return;
 
     if (CurrentWeapon)
     {
-		CurrentWeapon->CancelReload(); // 무기 교체 시 재장전 중단
         CurrentWeapon->SetActorHiddenInGame(true);
     }
 
-    CurrentWeapon = SpawnedWeapons[SlotIndex];
-    CurrentWeapon->SetActorHiddenInGame(false);
+    // 1) CurrentWeapon을 먼저 바꾼 뒤 몽타주를 재생하고
+    CurrentWeapon = TargetWeapon;
     CurrentWeapon->PlayEquipAnimation();
+
+    // 2) 애니메이션 포즈가 적용된 상태에서 메시를 화면에 표시 (Idle 깜빡임 방지)
+    CurrentWeapon->SetActorHiddenInGame(false);
 
     // UI에 무기가 바뀌었음을 알림
     OnWeaponEquipped.Broadcast(CurrentWeapon);
 }
-
 
 bool AFPSCharacter::PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo)
 {

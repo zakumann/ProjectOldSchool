@@ -55,7 +55,7 @@ void AWeaponBase::UnlockWeapon()
 
 void AWeaponBase::Fire()
 {
-    if (!WeaponData || !OwnerPawn || bIsReloading) return;
+    if (!WeaponData || !OwnerPawn || bIsReloading || bIsEquipping) return;
 
     // 연사 속도(FireRate) 체크
     const float CurrentTime = GetWorld()->GetTimeSeconds();
@@ -90,7 +90,7 @@ void AWeaponBase::Fire()
 
 void AWeaponBase::StartReload()
 {
-    if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading) return;
+    if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading || bIsEquipping) return;
     if (CurrentMagAmmo >= WeaponData->MagazineCapacity || ReserveAmmo <= 0) return;
 
     bIsReloading = true;
@@ -190,15 +190,45 @@ void AWeaponBase::AddReserveAmmo(int32 Amount)
 
 void AWeaponBase::PlayEquipAnimation()
 {
+    bIsEquipping = true;
+
     if (WeaponData && WeaponData->ArmEquipMontage && OwnerArmMesh)
     {
         if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
         {
             ArmAnimInst->Montage_Play(WeaponData->ArmEquipMontage);
+            OwnerArmMesh->TickAnimation(0.f, false);
+            OwnerArmMesh->RefreshBoneTransforms();
         }
     }
+
+    const float Duration = WeaponData ? WeaponData->EquipDuration : 0.3f;
+    GetWorldTimerManager().ClearTimer(EquipTimerHandle);
+    GetWorldTimerManager().SetTimer(EquipTimerHandle, this, &AWeaponBase::FinishEquip, Duration, false);
+
     BroadcastAmmoUpdate();
 }
+
+void AWeaponBase::FinishEquip()
+{
+    bIsEquipping = false;
+}
+
+void AWeaponBase::PlayUnequipAnimation()
+{
+    CancelReload();
+    GetWorldTimerManager().ClearTimer(EquipTimerHandle);
+    bIsEquipping = true; // 집어넣는 동안 사격 차단
+
+    if (WeaponData && WeaponData->ArmUnequipMontage && OwnerArmMesh)
+    {
+        if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
+        {
+            ArmAnimInst->Montage_Play(WeaponData->ArmUnequipMontage);
+        }
+    }
+}
+
 
 void AWeaponBase::PlayReloadAnimation()
 {

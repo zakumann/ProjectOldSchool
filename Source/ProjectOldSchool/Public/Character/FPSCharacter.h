@@ -12,6 +12,7 @@ class UInputMappingContext;
 class UInputAction;
 class UWeaponDataAsset;
 class AWeaponBase;
+class UPlayerHUDWidget;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth);
@@ -85,6 +86,17 @@ protected:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
     float CurrentHealth;
 
+    FTimerHandle WeaponSwapTimerHandle;
+    int32 PendingWeaponSlotIndex = INDEX_NONE;
+    bool bIsSwappingWeapon = false;
+
+    // --- UI ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+    TSubclassOf<UPlayerHUDWidget> PlayerHUDWidgetClass;
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "UI")
+    TObjectPtr<UPlayerHUDWidget> PlayerHUDWidget;
+
     // --- 입력 콜백 함수 ---
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);
@@ -94,6 +106,8 @@ protected:
     void EquipSlot1();
     void EquipSlot2();
     void EquipSlot3();
+
+    void FinishWeaponSwap();
 public:	
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;

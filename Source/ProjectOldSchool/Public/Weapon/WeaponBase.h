@@ -29,6 +29,8 @@ public:
 	virtual void StartReload();
 	void CancelReload(); // 무기 교체 시 재장전 중단용
 	void PlayEquipAnimation(); // 무기 교체 시 호출
+	void PlayUnequipAnimation(); // 무기 집어넣을 때 호출
+	void FinishEquip();          // 꺼내기 완료 처리
 
 	// 탄약 추가 (탄약 아이템 획득 시 사용)
 	UFUNCTION(BlueprintCallable, Category = "Ammo")
@@ -55,6 +57,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Weapons")
 	bool IsUnlocked() const { return bIsUnlocked; }
+
+	UFUNCTION(BlueprintPure, Category = "Weapons")
+	bool IsEquipping() const { return bIsEquipping; }
 
 	// 데이터 접근용 Getter
 	UWeaponDataAsset* GetWeaponData() const { return WeaponData; }
@@ -84,11 +89,13 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
 	bool bIsUnlocked = false;
-
+	bool bIsEquipping = false;
 	bool bIsReloading = false;
-	float LastFireTime = -999.f;
-	FTimerHandle ReloadTimerHandle;
 
+	float LastFireTime = -999.f;
+
+	FTimerHandle ReloadTimerHandle;
+	FTimerHandle EquipTimerHandle;
 	//Effects and sounds
 	void PlayFireEffects();
 	void SpawnImpactEffects(const FHitResult& HitResult);

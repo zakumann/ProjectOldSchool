@@ -90,6 +90,15 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation", meta = (EditCondition = "bUsesAmmo"))
     TObjectPtr<UAnimMontage> WeaponReloadMontage; // 총기 자체 재장전 몽타주
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
+    TObjectPtr<UAnimMontage> ArmUnequipMontage; // 무기를 집어넣을 때 모션 (없으면 기본 딜레이만 적용)
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
+    float UnequipDuration = 0.25f; // 기존 무기를 집어넣는 데 걸리는 시간(초)
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
+    float EquipDuration = 0.35f; // 새 무기를 꺼내는 동안 사격/재장전을 막을 시간(초)
+
     // --- 사운드 (Audio) ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|Audio")
     TObjectPtr<USoundBase> FireSound; // 격발음 (주먹은 휘두르는 바람 소리)
