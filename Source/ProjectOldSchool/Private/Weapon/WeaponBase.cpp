@@ -5,12 +5,20 @@
 #include "Weapon/WeaponDataAsset.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "DrawDebugHelpers.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Character/EnemyBase.h"
+
+namespace
+{
+    const FName ReloadStartSection(TEXT("Start"));
+    const FName ReloadLoopSection(TEXT("Loop"));
+    const FName ReloadEndSection(TEXT("End"));
+}
 
 // Sets default values
 AWeaponBase::AWeaponBase()
@@ -93,6 +101,9 @@ void AWeaponBase::StartReload()
     if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading || bIsEquipping) return;
     if (CurrentMagAmmo >= WeaponData->MagazineCapacity || ReserveAmmo <= 0) return;
 
+    // 샷건: 한 발씩 장전
+    if (WeaponData->bReloadPerShell && StartShellReload()) return;
+
     bIsReloading = true;
     PlayReloadAnimation();
 
@@ -158,8 +169,180 @@ void AWeaponBase::SpawnImpactEffects(const FHitResult& HitResult)
     }
 }
 
+bool AWeaponBase::StartShellReload()
+{
+    UAnimMontage* Montage = WeaponData->ArmReloadMontage;
+    const int32 LoopIndex = Montage ? Montage->GetSectionIndex(ReloadLoopSection) : INDEX_NONE;
+    if (LoopIndex == INDEX_NONE)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("%s: 재장전 몽타주에 Loop 섹션이 없어 일반 재장전을 사용합니다."), *GetName());
+        return false;
+    }
+
+    bIsReloading = true;
+    bIsShellReloading = true;
+    bFireBuffered = false;
+    ReloadStartFrame = GFrameCounter;
+
+    PlayReloadAnimation();
+
+    // Loop 섹션은 스스로 반복 (팔, 총기 둘 다)
+    auto SetupLoop = [](USkeletalMeshComponent* Mesh, UAnimMontage* InMontage)
+        {
+            UAnimInstance* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+            if (!Anim || !InMontage || InMontage->GetSectionIndex(ReloadLoopSection) == INDEX_NONE) return;
+
+            if (InMontage->GetSectionIndex(ReloadStartSection) != INDEX_NONE)
+            {
+                Anim->Montage_SetNextSection(ReloadStartSection, ReloadLoopSection, InMontage);
+            }
+            Anim->Montage_SetNextSection(ReloadLoopSection, ReloadLoopSection, InMontage);
+        };
+    SetupLoop(OwnerArmMesh, WeaponData->ArmReloadMontage);
+    SetupLoop(MeshComp, WeaponData->WeaponReloadMontage);
+
+    // 타이머 간격은 몽타주 섹션 길이에서 계산
+    const float RateScale = Montage->RateScale > 0.f ? Montage->RateScale : 1.f;
+    const int32 StartIndex = Montage->GetSectionIndex(ReloadStartSection);
+    const float StartTime = StartIndex != INDEX_NONE ? Montage->GetSectionLength(StartIndex) / RateScale : 0.f;
+    const float LoopTime = Montage->GetSectionLength(LoopIndex) / RateScale;
+
+    GetWorldTimerManager().SetTimer(
+        ReloadTimerHandle,
+        this,
+        &AWeaponBase::InsertShell,
+        LoopTime,
+        true, // 반복
+        StartTime + LoopTime * WeaponData->ShellInsertRatio
+    );
+    return true;
+}
+
+void AWeaponBase::InsertShell()
+{
+    if (!WeaponData) return;
+
+    if (ReserveAmmo > 0 && CurrentMagAmmo < WeaponData->MagazineCapacity)
+    {
+        CurrentMagAmmo++;
+        ReserveAmmo--;
+        BroadcastAmmoUpdate();
+
+        if (WeaponData->ReloadSound)
+        {
+            UGameplayStatics::PlaySoundAtLocation(this, WeaponData->ReloadSound, GetActorLocation());
+        }
+    }
+
+    // 장전 중에 발사 입력이 예약되어 있으면 방금 넣은 탄을 바로 발사
+    if (bFireBuffered && GetWorld()->GetTimeSeconds() - LastFireTime >= WeaponData->FireRate)
+    {
+        StopShellReload();
+        Fire();
+        return;
+    }
+
+    // 가득 찼거나 예비탄 소진 -> 남은 Loop 동작을 마친 뒤 End로
+    if (ReserveAmmo <= 0 || CurrentMagAmmo >= WeaponData->MagazineCapacity)
+    {
+        const float LoopTime = GetWorldTimerManager().GetTimerRate(ReloadTimerHandle);
+        GetWorldTimerManager().SetTimer(
+            ReloadTimerHandle,
+            this,
+            &AWeaponBase::FinishShellReload,
+            LoopTime * (1.f - WeaponData->ShellInsertRatio),
+            false
+        );
+    }
+}
+
+void AWeaponBase::FinishShellReload()
+{
+    const bool bShouldFire = bFireBuffered;
+
+    GetWorldTimerManager().ClearTimer(ReloadTimerHandle);
+    bIsReloading = false;
+    bIsShellReloading = false;
+    bFireBuffered = false;
+
+    auto PlayEnd = [](USkeletalMeshComponent* Mesh, UAnimMontage* InMontage)
+        {
+            UAnimInstance* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+            if (!Anim || !InMontage || !Anim->Montage_IsPlaying(InMontage)) return;
+
+            if (InMontage->GetSectionIndex(ReloadEndSection) != INDEX_NONE)
+            {
+                Anim->Montage_JumpToSection(ReloadEndSection, InMontage);
+            }
+            else
+            {
+                Anim->Montage_Stop(0.2f, InMontage);
+            }
+        };
+
+    if (WeaponData)
+    {
+        PlayEnd(OwnerArmMesh, WeaponData->ArmReloadMontage);
+        PlayEnd(MeshComp, WeaponData->WeaponReloadMontage);
+    }
+
+    if (bShouldFire)
+    {
+        Fire();
+    }
+}
+
+void AWeaponBase::StopShellReload()
+{
+    GetWorldTimerManager().ClearTimer(ReloadTimerHandle);
+    bIsReloading = false;
+    bIsShellReloading = false;
+    bFireBuffered = false;
+
+    auto Stop = [](USkeletalMeshComponent* Mesh, UAnimMontage* InMontage)
+        {
+            UAnimInstance* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+            if (Anim && InMontage)
+            {
+                Anim->Montage_Stop(0.05f, InMontage);
+            }
+        };
+
+    if (WeaponData)
+    {
+        Stop(OwnerArmMesh, WeaponData->ArmReloadMontage);
+        Stop(MeshComp, WeaponData->WeaponReloadMontage);
+    }
+}
+
+void AWeaponBase::InterruptReloadByFire()
+{
+    // 일반 재장전(권총)은 끊지 않음
+    if (!bIsShellReloading || !WeaponData) return;
+
+    // 빈 총 클릭으로 방금(같은 프레임) 시작된 재장전은 그 클릭으로 끊지 않음
+    if (ReloadStartFrame == GFrameCounter) return;
+
+    const bool bCooldownReady = GetWorld()->GetTimeSeconds() - LastFireTime >= WeaponData->FireRate;
+    if (CurrentMagAmmo > 0 && bCooldownReady)
+    {
+        StopShellReload();
+        Fire();
+    }
+    else
+    {
+        bFireBuffered = true; // 아직 쏠 수 없으면 다음 탄 장전 직후 발사
+    }
+}
+
 void AWeaponBase::CancelReload()
 {
+    if (bIsShellReloading)
+    {
+        StopShellReload(); // 이미 넣은 탄은 유지
+        return;
+    }
+
     if (bIsReloading)
     {
         GetWorldTimerManager().ClearTimer(ReloadTimerHandle);

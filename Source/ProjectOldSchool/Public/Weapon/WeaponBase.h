@@ -28,6 +28,7 @@ public:
 	virtual void Fire();
 	virtual void StartReload();
 	void CancelReload(); // 무기 교체 시 재장전 중단용
+	void InterruptReloadByFire(); // 발사 버튼을 "새로 누른" 순간 호출
 	void PlayEquipAnimation(); // 무기 교체 시 호출
 	void PlayUnequipAnimation(); // 무기 집어넣을 때 호출
 	void FinishEquip();          // 꺼내기 완료 처리
@@ -105,4 +106,14 @@ protected:
 	void PlayReloadAnimation();
 	void FinishReload();
 	void BroadcastAmmoUpdate();
+
+	// --- 한 발씩 장전 (샷건) ---
+	bool StartShellReload();
+	void InsertShell();
+	void FinishShellReload();
+	void StopShellReload(); // 타이머와 재장전 몽타주 즉시 중단
+
+	bool bIsShellReloading = false;
+	bool bFireBuffered = false;     // 탄이 들어가면 바로 발사
+	uint64 ReloadStartFrame = 0;
 };

@@ -71,6 +71,15 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
     float ReloadDuration = 1.5f; // 재장전 소요 시간(초)
 
+    // --- 한 발씩 장전 (샷건) ---
+    // True면 재장전 몽타주의 Start -> Loop(1발) -> End 순서로 재장전
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
+    bool bReloadPerShell = false;
+
+    // Loop 섹션의 어느 지점에서 탄이 들어가는지 (0 ~ 1)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bReloadPerShell", ClampMin = "0.1", ClampMax = "0.9"))
+    float ShellInsertRatio = 0.6f;
+
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Info")
     bool bUnlockedByDefault = false; // 주먹은 true, 습득해야 하는 총기는 false
 

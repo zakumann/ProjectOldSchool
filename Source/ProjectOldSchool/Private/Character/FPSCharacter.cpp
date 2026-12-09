@@ -130,6 +130,8 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 
         // 공격 (연사 무기를 위해 Triggered 사용, WeaponBase 내부에서 FireRate로 제어)
         if (FireAction)
+            // Started: 새로 누른 순간에만 샷건 재장전을 끊고 발사
+            EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::FireWeaponPressed);
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Triggered, this, &AFPSCharacter::FireWeapon);
 
         if (ReloadAction)
@@ -144,6 +146,9 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 
         if (Slot3Action)
             EnhancedInputComponent->BindAction(Slot3Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot3);
+
+        if (Slot4Action)
+            EnhancedInputComponent->BindAction(Slot4Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot4);
     }
 }
 
@@ -177,6 +182,14 @@ void AFPSCharacter::FireWeapon()
     }
 }
 
+void AFPSCharacter::FireWeaponPressed()
+{
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->InterruptReloadByFire();
+    }
+}
+
 void AFPSCharacter::ReloadWeapon()
 {
     if (CurrentWeapon)
@@ -188,6 +201,7 @@ void AFPSCharacter::ReloadWeapon()
 void AFPSCharacter::EquipSlot1() { EquipWeapon(0); }
 void AFPSCharacter::EquipSlot2() { EquipWeapon(1); }
 void AFPSCharacter::EquipSlot3() { EquipWeapon(2); }
+void AFPSCharacter::EquipSlot4() { EquipWeapon(3); }
 
 void AFPSCharacter::EquipWeapon(int32 SlotIndex)
 {

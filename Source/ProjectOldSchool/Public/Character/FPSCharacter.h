@@ -70,6 +70,9 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
     TObjectPtr<UInputAction> Slot3Action;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> Slot4Action;
+
     // --- 무기 시스템 ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapons")
     TArray<TObjectPtr<UWeaponDataAsset>> DefaultWeapons;
@@ -101,11 +104,13 @@ protected:
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);
     void FireWeapon();
+    void FireWeaponPressed();
     void ReloadWeapon();
 
     void EquipSlot1();
     void EquipSlot2();
     void EquipSlot3();
+    void EquipSlot4();
 
     void FinishWeaponSwap();
 public:	
