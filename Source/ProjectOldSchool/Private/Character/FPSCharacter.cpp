@@ -7,9 +7,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
-#include "Weapon/WeaponDataAsset.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Weapon/WeaponBase.h"
 #include "HUD/PlayerHUDWidget.h"
+#include "TimerManager.h"
 
 // Sets default values
 AFPSCharacter::AFPSCharacter()
@@ -32,6 +33,22 @@ AFPSCharacter::AFPSCharacter()
 
     // 기본 3인칭 Mesh는 1인칭 시야 방해 방지를 위해 숨김 처리
     GetMesh()->SetOwnerNoSee(true);
+
+    GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+    GetCharacterMovement()->SetCrouchedHalfHeight(40.0f);
+
+    // 기본 이동 속도 및 앉았을 때의 이동 속도 초기화
+    GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+    GetCharacterMovement()->MaxWalkSpeedCrouched = CrouchSpeed;
+    GetCharacterMovement()->AirControl = 0.8f; // 부머 슈터 스타일 공중 제어력
+
+    // 탄종별 기본 최대 보유량 초기화 (에디터에서 덮어쓰기 가능)
+    MaxAmmoLimits.Add(EAmmoType::Pistol, 120);
+    MaxAmmoLimits.Add(EAmmoType::Shell, 40);
+    MaxAmmoLimits.Add(EAmmoType::Rifle, 240);
+    MaxAmmoLimits.Add(EAmmoType::Grenade, 25);
+    MaxAmmoLimits.Add(EAmmoType::Rocket, 20);
+    MaxAmmoLimits.Add(EAmmoType::Plasma, 150);
 }
 
 // Called when the game starts or when spawned
@@ -48,6 +65,29 @@ void AFPSCharacter::BeginPlay()
             if (DefaultMappingContext)
             {
                 Subsystem->AddMappingContext(DefaultMappingContext, 0);
+            }
+        }
+    }
+
+    if (FirstPersonCamera)
+    {
+        DefaultCameraZ = FirstPersonCamera->GetRelativeLocation().Z;
+        TargetCameraZ = DefaultCameraZ;
+    }
+
+    // --- PlayerHUDWidget 생성 및 뷰포트 추가 ---
+    if (PlayerHUDWidgetClass)
+    {
+        if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
+        {
+            // 로컬 플레이어 화면에만 UI 생성
+            if (PlayerController->IsLocalController())
+            {
+                PlayerHUDWidget = CreateWidget<UPlayerHUDWidget>(PlayerController, PlayerHUDWidgetClass);
+                if (PlayerHUDWidget)
+                {
+                    PlayerHUDWidget->AddToViewport();
+                }
             }
         }
     }
@@ -81,23 +121,6 @@ void AFPSCharacter::BeginPlay()
     {
         EquipWeapon(0);
     }
-
-    // --- PlayerHUDWidget 생성 및 뷰포트 추가 ---
-    if (PlayerHUDWidgetClass)
-    {
-        if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
-        {
-            // 로컬 플레이어 화면에만 UI 생성
-            if (PlayerController->IsLocalController())
-            {
-                PlayerHUDWidget = CreateWidget<UPlayerHUDWidget>(PlayerController, PlayerHUDWidgetClass);
-                if (PlayerHUDWidget)
-                {
-                    PlayerHUDWidget->AddToViewport();
-                }
-            }
-        }
-    }
 }
 
 // Called every frame
@@ -124,15 +147,27 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
         // 점프
         if (JumpAction)
         {
-            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
-            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &AFPSCharacter::Jump);
+            EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopJumping);
+        }
+        // 앉기
+        if (CrouchAction)
+            EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &AFPSCharacter::ToggleCrouch);
+
+        // 달리기
+        if (SprintAction)
+        {
+            EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &AFPSCharacter::StartSprint);
+            EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AFPSCharacter::StopSprint);
         }
 
         // 공격 (연사 무기를 위해 Triggered 사용, WeaponBase 내부에서 FireRate로 제어)
         if (FireAction)
+        {
             // Started: 새로 누른 순간에만 샷건 재장전을 끊고 발사
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::FireWeaponPressed);
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Triggered, this, &AFPSCharacter::FireWeapon);
+        }
 
         if (ReloadAction)
             EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &AFPSCharacter::ReloadWeapon);
@@ -149,6 +184,18 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 
         if (Slot4Action)
             EnhancedInputComponent->BindAction(Slot4Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot4);
+        if (Slot5Action)
+            EnhancedInputComponent->BindAction(Slot5Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot5);
+        if (Slot6Action)
+            EnhancedInputComponent->BindAction(Slot6Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot6);
+        if (Slot7Action)
+            EnhancedInputComponent->BindAction(Slot7Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot7);
+
+        if (NextWeaponAction) 
+            EnhancedInputComponent->BindAction(NextWeaponAction, ETriggerEvent::Started, this, &AFPSCharacter::EquipNextWeapon);
+
+        if (PrevWeaponAction) 
+            EnhancedInputComponent->BindAction(PrevWeaponAction, ETriggerEvent::Started, this, &AFPSCharacter::EquipPrevWeapon);
     }
 }
 
@@ -172,6 +219,133 @@ void AFPSCharacter::Look(const FInputActionValue& Value)
         AddControllerYawInput(LookAxisVector.X);
         AddControllerPitchInput(LookAxisVector.Y);
     }
+}
+
+void AFPSCharacter::Jump()
+{
+    if (bIsCrouched)
+    {
+        UnCrouch();
+        return;
+    }
+
+    Super::Jump();
+}
+
+void AFPSCharacter::StopJumping()
+{
+    Super::StopJumping();
+}
+
+void AFPSCharacter::StartSprint()
+{
+    // 앉아있는 상태일시 달리기 불가
+    if (bIsCrouched) return;
+
+    if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+    {
+        bIsSprinting = true;
+        MoveComp->MaxWalkSpeed = SprintSpeed;
+    }
+}
+
+void AFPSCharacter::StopSprint()
+{
+    if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+    {
+        bIsSprinting = false;
+        MoveComp->MaxWalkSpeed = WalkSpeed;
+    }
+}
+
+void AFPSCharacter::ToggleCrouch()
+{
+    if (bIsCrouched)
+    {
+        UnCrouch();
+    }
+    else
+    {
+        if (GetCharacterMovement() && !GetCharacterMovement()->IsFalling())
+        {
+            // 달리는 도중에 앉기를 누르면 달리기 상태를 먼저 해제
+            if (bIsSprinting)
+            {
+                StopSprint();
+            }
+            Crouch();
+        }
+    }
+}
+
+void AFPSCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+    Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+
+    if (FirstPersonCamera)
+    {
+        FVector CurrentLocation = FirstPersonCamera->GetRelativeLocation();
+        CurrentLocation.Z += ScaledHalfHeightAdjust;
+        FirstPersonCamera->SetRelativeLocation(CurrentLocation);
+
+        TargetCameraZ = DefaultCameraZ - ScaledHalfHeightAdjust;
+
+		// 카메라 위치를 부드럽게 보간하기 위해 타이머 시작
+        GetWorldTimerManager().SetTimer(
+            CrouchTimerHandle,
+            this,
+            &AFPSCharacter::UpdateCrouchCamera,
+            CrouchTimerInterval,
+            true
+        );
+    }
+}
+void AFPSCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+    Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+
+    if (FirstPersonCamera)
+    {
+        FVector CurrentLocation = FirstPersonCamera->GetRelativeLocation();
+        CurrentLocation.Z -= ScaledHalfHeightAdjust;
+        FirstPersonCamera->SetRelativeLocation(CurrentLocation);
+
+        TargetCameraZ = DefaultCameraZ;
+
+        // 카메라 위치를 부드럽게 보간하기 위해 타이머 시작
+        GetWorldTimerManager().SetTimer(
+            CrouchTimerHandle,
+            this,
+            &AFPSCharacter::UpdateCrouchCamera,
+            CrouchTimerInterval,
+            true
+        );
+    }
+}
+
+void AFPSCharacter::UpdateCrouchCamera()
+{
+    if (!FirstPersonCamera)
+    {
+        GetWorldTimerManager().ClearTimer(CrouchTimerHandle);
+        return;
+    }
+
+    FVector CurrentLocation = FirstPersonCamera->GetRelativeLocation();
+
+    // 목표 높이에 거의 도달했는지 확인
+    if (FMath::IsNearlyEqual(CurrentLocation.Z, TargetCameraZ, 0.1f))
+    {
+        // 정확한 목표 위치로 스냅 후 타이머 정지 (성능 최적화)
+        CurrentLocation.Z = TargetCameraZ;
+        FirstPersonCamera->SetRelativeLocation(CurrentLocation);
+        GetWorldTimerManager().ClearTimer(CrouchTimerHandle);
+        return;
+    }
+
+    // DeltaTime 대신 고정 간격(CrouchTimerInterval)을 사용해 보간
+    CurrentLocation.Z = FMath::FInterpTo(CurrentLocation.Z, TargetCameraZ, CrouchTimerInterval, CrouchInterpSpeed);
+    FirstPersonCamera->SetRelativeLocation(CurrentLocation);
 }
 
 void AFPSCharacter::FireWeapon()
@@ -202,6 +376,39 @@ void AFPSCharacter::EquipSlot1() { EquipWeapon(0); }
 void AFPSCharacter::EquipSlot2() { EquipWeapon(1); }
 void AFPSCharacter::EquipSlot3() { EquipWeapon(2); }
 void AFPSCharacter::EquipSlot4() { EquipWeapon(3); }
+void AFPSCharacter::EquipSlot5() { EquipWeapon(4); }
+void AFPSCharacter::EquipSlot6() { EquipWeapon(5); }
+void AFPSCharacter::EquipSlot7() { EquipWeapon(6); }
+
+void AFPSCharacter::EquipNextWeapon() { CycleWeapon(1); }
+void AFPSCharacter::EquipPrevWeapon() { CycleWeapon(-1); }
+
+void AFPSCharacter::CycleWeapon(int32 Direction)
+{
+    const int32 NumWeapons = SpawnedWeapons.Num();
+    if (NumWeapons <= 1) return;
+
+    int32 StartIndex = 0;
+    if (bIsSwappingWeapon && SpawnedWeapons.IsValidIndex(PendingWeaponSlotIndex))
+    {
+        StartIndex = PendingWeaponSlotIndex;
+    }
+    else if (CurrentWeapon)
+    {
+        StartIndex = SpawnedWeapons.Find(CurrentWeapon);
+        if (StartIndex == INDEX_NONE) StartIndex = 0;
+    }
+
+    for (int32 Step = 1; Step < NumWeapons; ++Step)
+    {
+        const int32 CandidateIndex = (StartIndex + (Direction * Step) + NumWeapons) % NumWeapons;
+        if (SpawnedWeapons[CandidateIndex] && SpawnedWeapons[CandidateIndex]->IsUnlocked())
+        {
+            EquipWeapon(CandidateIndex);
+            return;
+        }
+    }
+}
 
 void AFPSCharacter::EquipWeapon(int32 SlotIndex)
 {
@@ -219,12 +426,16 @@ void AFPSCharacter::EquipWeapon(int32 SlotIndex)
     // 1. 현재 들고 있는 무기가 있다면 즉시 바꾸지 않고 집어넣는 과정 먼저 실행
     if (CurrentWeapon)
     {
-        bIsSwappingWeapon = true;
-        CurrentWeapon->PlayUnequipAnimation();
+        // 이미 무기를 집어넣는 중이라면 목적지 슬롯만 바꾸고 타이머/애니메이션은 유지
+        if (!bIsSwappingWeapon)
+        {
+            bIsSwappingWeapon = true;
+            CurrentWeapon->PlayUnequipAnimation();
 
-        const float UnequipTime = CurrentWeapon->GetWeaponData() ? CurrentWeapon->GetWeaponData()->UnequipDuration : 0.25f;
-		GetWorldTimerManager().ClearTimer(WeaponSwapTimerHandle);
-        GetWorldTimerManager().SetTimer(WeaponSwapTimerHandle, this, &AFPSCharacter::FinishWeaponSwap, UnequipTime, false);
+            const float UnequipTime = CurrentWeapon->GetWeaponData() ? CurrentWeapon->GetWeaponData()->UnequipDuration : 0.25f;
+            GetWorldTimerManager().ClearTimer(WeaponSwapTimerHandle);
+            GetWorldTimerManager().SetTimer(WeaponSwapTimerHandle, this, &AFPSCharacter::FinishWeaponSwap, UnequipTime, false);
+        }
     }
     else
     {
@@ -257,6 +468,58 @@ void AFPSCharacter::FinishWeaponSwap()
     OnWeaponEquipped.Broadcast(CurrentWeapon);
 }
 
+int32 AFPSCharacter::GetReserveAmmo(EAmmoType AmmoType) const
+{
+    if (const int32* Found = AmmoPool.Find(AmmoType))
+    {
+        return *Found;
+    }
+    return 0;
+}
+
+int32 AFPSCharacter::GetMaxAmmo(EAmmoType AmmoType) const
+{
+    if (const int32* Found = MaxAmmoLimits.Find(AmmoType))
+    {
+        return *Found;
+    }
+    return 100;
+}
+
+bool AFPSCharacter::AddAmmo(EAmmoType AmmoType, int32 Amount)
+{
+    if (AmmoType == EAmmoType::None || Amount <= 0) return false;
+
+    const int32 Current = GetReserveAmmo(AmmoType);
+    const int32 Max = GetMaxAmmo(AmmoType);
+
+    if (Current >= Max) return false;
+
+    const int32 NewAmount = FMath::Clamp(Current + Amount, 0, Max);
+    AmmoPool.Add(AmmoType, NewAmount);
+
+    if (CurrentWeapon && CurrentWeapon->GetWeaponData() && CurrentWeapon->GetWeaponData()->AmmoType == AmmoType)
+    {
+        CurrentWeapon->BroadcastAmmoUpdate();
+    }
+    return true;
+}
+
+int32 AFPSCharacter::ConsumeAmmo(EAmmoType AmmoType, int32 RequestedAmount)
+{
+    if (AmmoType == EAmmoType::None || RequestedAmount <= 0) return 0;
+
+    const int32 Current = GetReserveAmmo(AmmoType);
+    const int32 ActualConsumed = FMath::Min(Current, RequestedAmount);
+
+    if (ActualConsumed > 0)
+    {
+        AmmoPool.Add(AmmoType, Current - ActualConsumed);
+    }
+
+    return ActualConsumed;
+}
+
 bool AFPSCharacter::PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo)
 {
     if (!WeaponToUnlock) return false;
@@ -270,19 +533,20 @@ bool AFPSCharacter::PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAm
             if (!Weapon->IsUnlocked())
             {
                 Weapon->UnlockWeapon();
-                if (BonusAmmo > 0)
+                if (WeaponToUnlock->bUsesAmmo)
                 {
-                    Weapon->AddReserveAmmo(BonusAmmo);
+                    const int32 InitialAmmo = BonusAmmo > 0 ? BonusAmmo : WeaponToUnlock->InitialBonusReserveAmmo;
+                    AddAmmo(WeaponToUnlock->AmmoType, InitialAmmo);
                 }
                 EquipWeapon(i);
                 return true;
             }
 
             // 2. 이미 보유한 무기라면 -> 탄약 픽업처럼 예비 탄약만 보충
-            if (WeaponToUnlock->bUsesAmmo && Weapon->GetReserveAmmo() < WeaponToUnlock->MaxReserveAmmo)
+            if (WeaponToUnlock->bUsesAmmo)
             {
-                Weapon->AddReserveAmmo(BonusAmmo > 0 ? BonusAmmo : WeaponToUnlock->MagazineCapacity);
-                return true;
+                const int32 AmountToAdd = BonusAmmo > 0 ? BonusAmmo : WeaponToUnlock->MagazineCapacity;
+                return AddAmmo(WeaponToUnlock->AmmoType, AmountToAdd);
             }
 
             return false; // 이미 무기도 있고 탄약도 가득 찬 상태
@@ -290,7 +554,6 @@ bool AFPSCharacter::PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAm
     }
     return false;
 }
-
 
 AWeaponBase* AFPSCharacter::FindWeaponByData(UWeaponDataAsset* TargetData) const
 {
@@ -318,7 +581,7 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
 
     // 2. 피격 방향 각도 계산 (공격자 액터가 있을 경우)
     AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
-    if (Attacker)
+    if (Attacker && Attacker != this)
     {
         FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
         FVector Forward = GetActorForwardVector().GetSafeNormal2D();

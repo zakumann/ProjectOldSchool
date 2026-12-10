@@ -3,6 +3,7 @@
 
 #include "Weapon/WeaponBase.h"
 #include "Weapon/WeaponDataAsset.h"
+#include "Weapon/ProjectileBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -12,6 +13,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Character/EnemyBase.h"
+#include "Character/FPSCharacter.h"
 
 namespace
 {
@@ -44,7 +46,15 @@ void AWeaponBase::InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn,
         if (WeaponData->bUsesAmmo)
         {
             CurrentMagAmmo = WeaponData->MagazineCapacity;
-            ReserveAmmo = WeaponData->MaxReserveAmmo / 2; // 시작 시 절반 지급 (원하는 대로 조정)
+
+            // 기본 해금 무기라면 초기 보너스 탄약을 캐릭터 탄약 풀에 지급
+            if (bIsUnlocked && WeaponData->InitialBonusReserveAmmo > 0)
+            {
+                if (AFPSCharacter* Charactger = Cast<AFPSCharacter>(OwnerPawn))
+                {
+                    Charactger->AddAmmo(WeaponData->AmmoType, WeaponData->InitialBonusReserveAmmo);
+                }
+            }
         }
     }
     else
@@ -60,6 +70,16 @@ void AWeaponBase::UnlockWeapon()
     bIsUnlocked = true;
 }
 
+int32 AWeaponBase::GetReserveAmmo() const
+{
+    if (!WeaponData || !WeaponData->bUsesAmmo) return 0;
+
+    if (const AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn))
+    {
+        return Character->GetReserveAmmo(WeaponData->AmmoType);
+    }
+    return 0;
+}
 
 void AWeaponBase::Fire()
 {
@@ -91,7 +111,15 @@ void AWeaponBase::Fire()
 
     PlayFireAnimation();
     PlayFireEffects();
-    PerformHitscan();
+
+    if (WeaponData->WeaponType == EWeaponType::Projectile)
+    {
+        FireProjectile();
+    }
+    else
+    {
+        PerformHitscan();
+    }
 }
 
 
@@ -99,7 +127,7 @@ void AWeaponBase::Fire()
 void AWeaponBase::StartReload()
 {
     if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading || bIsEquipping) return;
-    if (CurrentMagAmmo >= WeaponData->MagazineCapacity || ReserveAmmo <= 0) return;
+    if (CurrentMagAmmo >= WeaponData->MagazineCapacity || GetReserveAmmo() <= 0) return;
 
     // 샷건: 한 발씩 장전
     if (WeaponData->bReloadPerShell && StartShellReload()) return;
@@ -222,10 +250,12 @@ void AWeaponBase::InsertShell()
 {
     if (!WeaponData) return;
 
-    if (ReserveAmmo > 0 && CurrentMagAmmo < WeaponData->MagazineCapacity)
+    AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn);
+    if (!Character) return;
+
+    if (CurrentMagAmmo < WeaponData->MagazineCapacity && Character->ConsumeAmmo(WeaponData->AmmoType, 1) > 0)
     {
         CurrentMagAmmo++;
-        ReserveAmmo--;
         BroadcastAmmoUpdate();
 
         if (WeaponData->ReloadSound)
@@ -243,7 +273,7 @@ void AWeaponBase::InsertShell()
     }
 
     // 가득 찼거나 예비탄 소진 -> 남은 Loop 동작을 마친 뒤 End로
-    if (ReserveAmmo <= 0 || CurrentMagAmmo >= WeaponData->MagazineCapacity)
+    if (Character->GetReserveAmmo(WeaponData->AmmoType) <= 0 || CurrentMagAmmo >= WeaponData->MagazineCapacity)
     {
         const float LoopTime = GetWorldTimerManager().GetTimerRate(ReloadTimerHandle);
         GetWorldTimerManager().SetTimer(
@@ -355,26 +385,18 @@ void AWeaponBase::FinishReload()
     bIsReloading = false;
     if (!WeaponData) return;
 
-    const int32 NeededAmmo = WeaponData->MagazineCapacity - CurrentMagAmmo;
-    const int32 AmmoToReload = FMath::Min(NeededAmmo, ReserveAmmo);
-
-    CurrentMagAmmo += AmmoToReload;
-    ReserveAmmo -= AmmoToReload;
-
-    BroadcastAmmoUpdate();
-}
-void AWeaponBase::AddReserveAmmo(int32 Amount)
-{
-    if (!WeaponData || !WeaponData->bUsesAmmo || Amount <= 0) return;
-
-    ReserveAmmo = FMath::Clamp(ReserveAmmo + Amount, 0, WeaponData->MaxReserveAmmo);
-    BroadcastAmmoUpdate();
+    if (AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn))
+    {
+        const int32 NeededAmmo = WeaponData->MagazineCapacity - CurrentMagAmmo;
+        const int32 AmmoToReload = Character->ConsumeAmmo(WeaponData->AmmoType, NeededAmmo);
+        CurrentMagAmmo += AmmoToReload;
+        BroadcastAmmoUpdate();
+    }
 }
 
 void AWeaponBase::PlayEquipAnimation()
 {
     bIsEquipping = true;
-
     if (WeaponData && WeaponData->ArmEquipMontage && OwnerArmMesh)
     {
         if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
@@ -384,11 +406,9 @@ void AWeaponBase::PlayEquipAnimation()
             OwnerArmMesh->RefreshBoneTransforms();
         }
     }
-
     const float Duration = WeaponData ? WeaponData->EquipDuration : 0.3f;
     GetWorldTimerManager().ClearTimer(EquipTimerHandle);
     GetWorldTimerManager().SetTimer(EquipTimerHandle, this, &AWeaponBase::FinishEquip, Duration, false);
-
     BroadcastAmmoUpdate();
 }
 
@@ -401,8 +421,7 @@ void AWeaponBase::PlayUnequipAnimation()
 {
     CancelReload();
     GetWorldTimerManager().ClearTimer(EquipTimerHandle);
-    bIsEquipping = true; // 집어넣는 동안 사격 차단
-
+    bIsEquipping = true;
     if (WeaponData && WeaponData->ArmUnequipMontage && OwnerArmMesh)
     {
         if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
@@ -416,7 +435,6 @@ void AWeaponBase::PlayUnequipAnimation()
 void AWeaponBase::PlayReloadAnimation()
 {
     if (!WeaponData) return;
-
     if (WeaponData->ArmReloadMontage && OwnerArmMesh)
     {
         if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
@@ -424,7 +442,6 @@ void AWeaponBase::PlayReloadAnimation()
             ArmAnimInst->Montage_Play(WeaponData->ArmReloadMontage);
         }
     }
-
     if (WeaponData->WeaponReloadMontage && MeshComp && MeshComp->GetSkeletalMeshAsset())
     {
         if (UAnimInstance* WeaponAnimInst = MeshComp->GetAnimInstance())
@@ -437,7 +454,7 @@ void AWeaponBase::PlayReloadAnimation()
 void AWeaponBase::BroadcastAmmoUpdate()
 {
     const bool bUses = WeaponData ? WeaponData->bUsesAmmo : false;
-    OnAmmoChanged.Broadcast(CurrentMagAmmo, ReserveAmmo, bUses);
+    OnAmmoChanged.Broadcast(CurrentMagAmmo, GetReserveAmmo(), bUses);
 }
 
 void AWeaponBase::PerformHitscan()
@@ -506,6 +523,59 @@ void AWeaponBase::PerformHitscan()
     if (bHitAnyEnemy)
     {
         OnEnemyHit.Broadcast();
+    }
+}
+// Projectile 발사 처리
+void AWeaponBase::FireProjectile()
+{
+    if (!WeaponData || !WeaponData->ProjectileClass || !OwnerPawn) return;
+
+    AController* OwnerController = OwnerPawn->GetController();
+    if (!OwnerController) return;
+
+    FVector EyeLocation;
+    FRotator EyeRotation;
+    OwnerController->GetPlayerViewPoint(EyeLocation, EyeRotation);
+
+    const FVector TraceEnd = EyeLocation + (EyeRotation.Vector() * 10000.f);
+    FHitResult HitResult;
+    FCollisionQueryParams QueryParams;
+    QueryParams.AddIgnoredActor(this);
+    QueryParams.AddIgnoredActor(OwnerPawn);
+
+    const bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, EyeLocation, TraceEnd, ECC_Visibility, QueryParams);
+    const FVector TargetPoint = bHit ? HitResult.ImpactPoint : TraceEnd;
+
+    FVector MuzzleLocation = EyeLocation + (EyeRotation.Vector() * 50.f);
+    if (MeshComp && MeshComp->DoesSocketExist(WeaponData->MuzzleSocketName))
+    {
+        MuzzleLocation = MeshComp->GetSocketLocation(WeaponData->MuzzleSocketName);
+    }
+
+    const FRotator SpawnRotation = (TargetPoint - MuzzleLocation).Rotation();
+
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.Owner = this;
+    SpawnParams.Instigator = OwnerPawn;
+    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+    AProjectileBase* Projectile = GetWorld()->SpawnActor<AProjectileBase>(
+        WeaponData->ProjectileClass,
+        MuzzleLocation,
+        SpawnRotation,
+        SpawnParams
+    );
+
+    if(Projectile)
+    {
+        Projectile->InitializeProjectile(
+            WeaponData->Damage,
+            WeaponData->ExplosionRadius,
+            WeaponData->ProjectileSpeed,
+            WeaponData->MaxBounceCount,
+            WeaponData->FuseTime,
+            OwnerController
+        );
     }
 }
 

@@ -4,12 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Weapon/WeaponDataAsset.h"
 #include "AmmoPickup.generated.h"
 
 class USphereComponent;
 class UStaticMeshComponent;
-class URotatingMovementComponent;
-class UWeaponDataAsset;
 class USoundBase;
 
 UCLASS()
@@ -34,7 +33,7 @@ protected:
 
 	// --- 픽업 설정 (에디터에서 각 탄약 박스 블루프린트마다 지정) ---
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
-	TObjectPtr<UWeaponDataAsset> TargetWeaponData; // 예: DA_Pistol 또는 DA_Shotgun 할당
+	EAmmoType AmmoType = EAmmoType::Pistol;	// 픽업시 채월줄 탄약 종류
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
 	int32 AmmoAmount = 12; // 획득 시 채워줄 탄약 수량

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Weapon/WeaponDataAsset.h"
 #include "FPSCharacter.generated.h"
 
 class UCameraComponent;
@@ -17,7 +18,8 @@ struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDamageTakenDirectionSignature, float, DamageAngleDegrees);
-
+// 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
 
 UCLASS()
 class PROJECTOLDSCHOOL_API AFPSCharacter : public ACharacter
@@ -34,6 +36,13 @@ protected:
 
 	// Called to bind functionality to input
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+    virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+    virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+
+    // ACharacter의 기본 점프 함수 오버라이드
+    virtual void Jump() override;
+    virtual void StopJumping() override;
 
     // --- 컴포넌트 ---
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
@@ -56,6 +65,12 @@ protected:
     TObjectPtr<UInputAction> JumpAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> CrouchAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> SprintAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
     TObjectPtr<UInputAction> FireAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
@@ -73,6 +88,37 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
     TObjectPtr<UInputAction> Slot4Action;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> Slot5Action;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> Slot6Action;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> Slot7Action;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> NextWeaponAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> PrevWeaponAction;
+
+
+    // --- 이동 속도---
+    // 이동 속도 설정값
+    // CameraInterpolationSpeed
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Crouch")
+    float CrouchInterpSpeed = 12.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Speed")
+    float WalkSpeed = 600.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Speed")
+    float SprintSpeed = 1000.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Speed")
+    float CrouchSpeed = 400.0f;
+
     // --- 무기 시스템 ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapons")
     TArray<TObjectPtr<UWeaponDataAsset>> DefaultWeapons;
@@ -83,6 +129,13 @@ protected:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
     TObjectPtr<AWeaponBase> CurrentWeapon;
 
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
+    TMap<EAmmoType, int32> AmmoPool;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
+    TMap<EAmmoType, int32> MaxAmmoLimits;
+
+    // --- Stats ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
     float MaxHealth = 100.f;
 
@@ -103,6 +156,9 @@ protected:
     // --- 입력 콜백 함수 ---
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);
+    void ToggleCrouch();
+    void StartSprint();
+    void StopSprint();
     void FireWeapon();
     void FireWeaponPressed();
     void ReloadWeapon();
@@ -111,6 +167,11 @@ protected:
     void EquipSlot2();
     void EquipSlot3();
     void EquipSlot4();
+    void EquipSlot5();
+    void EquipSlot6();
+    void EquipSlot7();
+    void EquipNextWeapon();
+    void EquipPrevWeapon();
 
     void FinishWeaponSwap();
 public:	
@@ -129,8 +190,19 @@ public:
     UFUNCTION(BlueprintPure, Category = "Weapons")
     AWeaponBase* FindWeaponByData(UWeaponDataAsset* TargetData) const;
 
-    // 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
-    DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
+    // --- 공용 탄약 풀 관리 ---
+    UFUNCTION(BlueprintPure, Category = "Ammo")
+    int32 GetReserveAmmo(EAmmoType AmmoType) const;
+
+    UFUNCTION(BlueprintPure, Category = "Ammo")
+    int32 GetMaxAmmo(EAmmoType AmmoType) const;
+
+    UFUNCTION(BlueprintCallable, Category = "Ammo")
+    bool AddAmmo(EAmmoType AmmoType, int32 Amount);
+
+    int32 ConsumeAmmo(EAmmoType AmmoType, int32 RequestedAmount);
+
+    // ---- 델리게이트 ---
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnWeaponEquippedSignature OnWeaponEquipped;
@@ -150,4 +222,19 @@ public:
     // 필드에서 무기를 습득했을 때 호출 (이미 보유 중이면 탄약만 추가)
     UFUNCTION(BlueprintCallable, Category = "Weapons")
     bool PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo = 0);
+
+private:
+    void UpdateCrouchCamera();
+    void CycleWeapon(int32 Direction);
+
+    // CameraInterpolocationSpeed
+    FTimerHandle CrouchTimerHandle;
+    float DefaultCameraZ = 0.0f;
+    float TargetCameraZ = 0.0f;
+
+	// CrouchTimerInterval
+    const float CrouchTimerInterval = 0.016f;
+
+    // Is Sprinting
+    bool bIsSprinting = false;
 };

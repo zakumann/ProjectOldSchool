@@ -11,7 +11,6 @@ class UWeaponDataAsset;
 
 // UI 갱신용 델리게이트 (현재 탄창 탄약, 예비 탄약, 탄약 사용 여부)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnAmmoChangedSignature, int32, CurrentMagAmmo, int32, ReserveAmmo, bool, bUsesAmmo);
-
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyHitSignature);
 
 UCLASS()
@@ -32,10 +31,7 @@ public:
 	void PlayEquipAnimation(); // 무기 교체 시 호출
 	void PlayUnequipAnimation(); // 무기 집어넣을 때 호출
 	void FinishEquip();          // 꺼내기 완료 처리
-
-	// 탄약 추가 (탄약 아이템 획득 시 사용)
-	UFUNCTION(BlueprintCallable, Category = "Ammo")
-	void AddReserveAmmo(int32 Amount);
+	void BroadcastAmmoUpdate();
 
 	UFUNCTION(BlueprintCallable, Category = "Weapons")
 	void UnlockWeapon();
@@ -50,8 +46,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Ammo")
 	int32 GetCurrentMagAmmo() const { return CurrentMagAmmo; }
 
+	// 탄약 추가 (탄약 아이템 획득 시 사용)
 	UFUNCTION(BlueprintPure, Category = "Ammo")
-	int32 GetReserveAmmo() const { return ReserveAmmo; }
+	int32 GetReserveAmmo() const;
 
 	UFUNCTION(BlueprintPure, Category = "Ammo")
 	bool IsReloading() const { return bIsReloading; }
@@ -85,9 +82,6 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
 	int32 CurrentMagAmmo = 0;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
-	int32 ReserveAmmo = 0;
-
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
 	bool bIsUnlocked = false;
 	bool bIsEquipping = false;
@@ -102,10 +96,11 @@ protected:
 	void SpawnImpactEffects(const FHitResult& HitResult);
 
 	void PerformHitscan();
+	void FireProjectile();
+
 	void PlayFireAnimation();
 	void PlayReloadAnimation();
 	void FinishReload();
-	void BroadcastAmmoUpdate();
 
 	// --- 한 발씩 장전 (샷건) ---
 	bool StartShellReload();
