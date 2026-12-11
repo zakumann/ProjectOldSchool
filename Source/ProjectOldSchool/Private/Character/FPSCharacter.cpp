@@ -8,7 +8,10 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/DataTable.h"
 #include "Weapon/WeaponBase.h"
+#include "Weapon/AmmoDataTable.h"
+#include "Interaction/InteractableInterface.h"
 #include "HUD/PlayerHUDWidget.h"
 #include "TimerManager.h"
 
@@ -41,14 +44,6 @@ AFPSCharacter::AFPSCharacter()
     GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
     GetCharacterMovement()->MaxWalkSpeedCrouched = CrouchSpeed;
     GetCharacterMovement()->AirControl = 0.8f; // 부머 슈터 스타일 공중 제어력
-
-    // 탄종별 기본 최대 보유량 초기화 (에디터에서 덮어쓰기 가능)
-    MaxAmmoLimits.Add(EAmmoType::Pistol, 120);
-    MaxAmmoLimits.Add(EAmmoType::Shell, 40);
-    MaxAmmoLimits.Add(EAmmoType::Rifle, 240);
-    MaxAmmoLimits.Add(EAmmoType::Grenade, 25);
-    MaxAmmoLimits.Add(EAmmoType::Rocket, 20);
-    MaxAmmoLimits.Add(EAmmoType::Plasma, 150);
 }
 
 // Called when the game starts or when spawned
@@ -57,7 +52,17 @@ void AFPSCharacter::BeginPlay()
 	Super::BeginPlay();
     CurrentHealth = MaxHealth;
 
-    // Enhanced Input Mapping Context 등록
+    // 블루프린트에서 바꾼 속도 값을 반영
+    if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+    {
+        MoveComp->MaxWalkSpeed = WalkSpeed;
+        MoveComp->MaxWalkSpeedCrouched = CrouchSpeed;
+    }
+
+    // 1. 데이터 테이블에서 탄종별 최대 한도 및 초기 탄약 로드
+    InitializeAmmoFromDataTable();
+
+    // 2. Enhanced Input 등록
     if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
     {
         if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
@@ -75,12 +80,11 @@ void AFPSCharacter::BeginPlay()
         TargetCameraZ = DefaultCameraZ;
     }
 
-    // --- PlayerHUDWidget 생성 및 뷰포트 추가 ---
+    // 3. HUD를 먼저 생성해야 초기 무기 장착 이벤트(OnWeaponEquipped)를 놓치지 않음
     if (PlayerHUDWidgetClass)
     {
         if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
         {
-            // 로컬 플레이어 화면에만 UI 생성
             if (PlayerController->IsLocalController())
             {
                 PlayerHUDWidget = CreateWidget<UPlayerHUDWidget>(PlayerController, PlayerHUDWidgetClass);
@@ -92,7 +96,7 @@ void AFPSCharacter::BeginPlay()
         }
     }
 
-    // DefaultWeapons 배열에 등록된 무기들을 미리 스폰해 소켓에 부착
+    // 4. 무기 액터 미리 스폰 및 소켓 부착
     for (UWeaponDataAsset* WeaponData : DefaultWeapons)
     {
         if (!WeaponData) continue;
@@ -116,10 +120,46 @@ void AFPSCharacter::BeginPlay()
         }
     }
 
-    // 시작 시 1번 슬롯(인덱스 0: 주먹) 기본 장착
+    // 5. 시작 시 1번 슬롯(인덱스 0) 기본 장착
     if (SpawnedWeapons.Num() > 0)
     {
         EquipWeapon(0);
+    }
+
+    // 6. 상호작용 대상 감지 타이머 시작 (Tick 대신 0.1초 주기 타이머로 성능 최적화)
+    GetWorldTimerManager().SetTimer(
+        InteractFocusTimerHandle,
+        this,
+        &AFPSCharacter::CheckInteractableFocus,
+        InteractCheckInterval,
+        true
+    );
+}
+
+void AFPSCharacter::InitializeAmmoFromDataTable()
+{
+    CachedMaxAmmoLimits.Empty();
+
+    if (!AmmoConfigDataTable)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("AFPSCharacter: AmmoConfigDataTable이 할당되지 않았습니다."));
+        return;
+    }
+
+    TArray<FAmmoConfigRow*> AllRows;
+    AmmoConfigDataTable->GetAllRows<FAmmoConfigRow>(TEXT("InitializeAmmoFromDataTable"), AllRows);
+
+    for (const FAmmoConfigRow* Row : AllRows)
+    {
+        if (!Row || Row->AmmoType == EAmmoType::None) continue;
+
+        CachedMaxAmmoLimits.Add(Row->AmmoType, Row->MaxAmmoLimit);
+
+        if (Row->StartingAmmo > 0)
+        {
+            const int32 ClampedStart = FMath::Clamp(Row->StartingAmmo, 0, Row->MaxAmmoLimit);
+            AmmoPool.Add(Row->AmmoType, ClampedStart);
+        }
     }
 }
 
@@ -172,7 +212,12 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
         if (ReloadAction)
             EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &AFPSCharacter::ReloadWeapon);
 
-        // 1~3번 무기 교체
+        if (InteractAction)
+        {
+            EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &AFPSCharacter::TryInteract);
+        }
+
+        // 1~7번 무기 교체
         if (Slot1Action)
             EnhancedInputComponent->BindAction(Slot1Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot1);
 
@@ -348,6 +393,100 @@ void AFPSCharacter::UpdateCrouchCamera()
     FirstPersonCamera->SetRelativeLocation(CurrentLocation);
 }
 
+// --- 상호작용(Interact) 구현 ---
+AActor* AFPSCharacter::TraceInteractableActor(FHitResult& OutHit) const
+{
+    if (!Controller) return nullptr;
+
+    FVector EyeLocation;
+    FRotator EyeRotation;
+    Controller->GetPlayerViewPoint(EyeLocation, EyeRotation);
+
+    const FVector TraceEnd = EyeLocation + (EyeRotation.Vector() * InteractDistance);
+
+    FCollisionQueryParams QueryParams;
+    QueryParams.AddIgnoredActor(this);
+    if (CurrentWeapon)
+    {
+        QueryParams.AddIgnoredActor(CurrentWeapon);
+    }
+
+    if (GetWorld()->LineTraceSingleByChannel(OutHit, EyeLocation, TraceEnd, ECC_Visibility, QueryParams))
+    {
+        AActor* HitActor = OutHit.GetActor();
+        if (HitActor && HitActor->GetClass()->ImplementsInterface(UInteractableInterface::StaticClass()))
+        {
+            return HitActor;
+        }
+    }
+    return nullptr;
+}
+
+void AFPSCharacter::CheckInteractableFocus()
+{
+    FHitResult HitResult;
+    AActor* HitInteractable = TraceInteractableActor(HitResult);
+
+    bool bCanInteractNow = false;
+    FText PromptText = FText::GetEmpty();
+
+    if (HitInteractable && IInteractableInterface::Execute_CanInteract(HitInteractable, this))
+    {
+        bCanInteractNow = true;
+        PromptText = IInteractableInterface::Execute_GetInteractPrompt(HitInteractable);
+    }
+
+    // 대상, 상호작용 가능 여부, 안내 문구 중 하나라도 바뀌었을 때만 UI 이벤트 발송
+    AActor* NewFocus = bCanInteractNow ? HitInteractable : nullptr;
+    const bool bChanged = FocusedInteractActor.Get() != NewFocus
+        || bLastCanInteract != bCanInteractNow
+        || !LastPromptText.EqualTo(PromptText);
+
+    if (bChanged)
+    {
+        FocusedInteractActor = NewFocus;
+        bLastCanInteract = bCanInteractNow;
+        LastPromptText = PromptText;
+        OnInteractTargetChanged.Broadcast(bCanInteractNow, PromptText);
+    }
+}
+
+void AFPSCharacter::TryInteract()
+{
+    FHitResult HitResult;
+    AActor* TargetActor = TraceInteractableActor(HitResult);
+
+    if (TargetActor && IInteractableInterface::Execute_CanInteract(TargetActor, this))
+    {
+        IInteractableInterface::Execute_Interact(TargetActor, this);
+        CheckInteractableFocus(); // 상호작용 직후 문/스위치 상태 변화 즉시 UI 반영
+    }
+}
+
+bool AFPSCharacter::HasKey_Implementation(EKeyType RequiredKey) const
+{
+    if (RequiredKey == EKeyType::None) return true;
+    // 정확히 해당 열쇠만 확인 (마스터 키로 문 여는 판정은 DoorBase에서 처리)
+    return OwnedKeys.Contains(RequiredKey);
+}
+
+void AFPSCharacter::AddKey_Implementation(EKeyType KeyToAdd)
+{
+    if (KeyToAdd == EKeyType::None) return;
+
+    OwnedKeys.Add(KeyToAdd);
+    OnKeyInventoryChanged.Broadcast(KeyToAdd, true);
+}
+
+void AFPSCharacter::ConsumeKey_Implementation(EKeyType KeyToConsume)
+{
+    if (OwnedKeys.Remove(KeyToConsume) > 0)
+    {
+        OnKeyInventoryChanged.Broadcast(KeyToConsume, false);
+    }
+}
+
+// --- 무기 조작 및 교체 ---
 void AFPSCharacter::FireWeapon()
 {
     if (CurrentWeapon)
@@ -398,7 +537,6 @@ void AFPSCharacter::CycleWeapon(int32 Direction)
         StartIndex = SpawnedWeapons.Find(CurrentWeapon);
         if (StartIndex == INDEX_NONE) StartIndex = 0;
     }
-
     for (int32 Step = 1; Step < NumWeapons; ++Step)
     {
         const int32 CandidateIndex = (StartIndex + (Direction * Step) + NumWeapons) % NumWeapons;
@@ -431,7 +569,6 @@ void AFPSCharacter::EquipWeapon(int32 SlotIndex)
         {
             bIsSwappingWeapon = true;
             CurrentWeapon->PlayUnequipAnimation();
-
             const float UnequipTime = CurrentWeapon->GetWeaponData() ? CurrentWeapon->GetWeaponData()->UnequipDuration : 0.25f;
             GetWorldTimerManager().ClearTimer(WeaponSwapTimerHandle);
             GetWorldTimerManager().SetTimer(WeaponSwapTimerHandle, this, &AFPSCharacter::FinishWeaponSwap, UnequipTime, false);
@@ -468,6 +605,7 @@ void AFPSCharacter::FinishWeaponSwap()
     OnWeaponEquipped.Broadcast(CurrentWeapon);
 }
 
+// --- 공용 탄약 풀 관리 ---
 int32 AFPSCharacter::GetReserveAmmo(EAmmoType AmmoType) const
 {
     if (const int32* Found = AmmoPool.Find(AmmoType))
@@ -479,7 +617,7 @@ int32 AFPSCharacter::GetReserveAmmo(EAmmoType AmmoType) const
 
 int32 AFPSCharacter::GetMaxAmmo(EAmmoType AmmoType) const
 {
-    if (const int32* Found = MaxAmmoLimits.Find(AmmoType))
+    if (const int32* Found = CachedMaxAmmoLimits.Find(AmmoType))
     {
         return *Found;
     }
@@ -579,7 +717,7 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
     // 1. 체력 UI 갱신 알림
     OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
 
-    // 2. 피격 방향 각도 계산 (공격자 액터가 있을 경우)
+    // 2. 자폭(유탄/로켓 근접 폭발)이 아닌 외부 공격일 때만 피격 방향 각도 계산 (공격자 액터가 있을 경우)
     AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
     if (Attacker && Attacker != this)
     {

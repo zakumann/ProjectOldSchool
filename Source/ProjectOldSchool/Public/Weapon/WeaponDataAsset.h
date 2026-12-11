@@ -105,7 +105,7 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
     float ReloadDuration = 1.5f; // 재장전 소요 시간(초)
 
-    // --- 한 발씩 장전 (샷건) ---
+    // ---  한 발씩 장전 (샷건, 드럼형 유탄발사기 등) ---
     // True면 재장전 몽타주의 Start -> Loop(1발) -> End 순서로 재장전
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
     bool bReloadPerShell = false;

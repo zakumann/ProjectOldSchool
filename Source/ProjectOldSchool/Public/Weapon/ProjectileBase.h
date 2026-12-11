@@ -37,14 +37,27 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UProjectileMovementComponent> ProjectileMovement;
 
+	// --- 블루프린트(BP_Grenade, BP_Rocket 등)에서 투사체별로 커스텀할 물리/이펙트 ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Physics")
+	float ExplosionImpulse = 1200.f; // 폭발 시 캐릭터 및 물리 오브젝트를 밀어내는 힘
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Physics")
+	float UpwardKnockbackBoost = 350.f; // 공중으로 살짝 띄워 부머 슈터 특유의 호쾌한 넉백 연출
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Damage")
+	bool bDamageInstigator = true; // true면 근접 폭발 시 플레이어도 자폭 피해 입음
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Damage", meta = (EditCondition = "bDamageInstigator", ClampMin = "0.0", ClampMax = "1.0"))
+	float SelfDamageMultiplier = 0.5f; // 자폭 피해 배율 (로켓/유탄 점프 밸런스용)
+
 	// --- 폭발 이펙트 및 사운드 (블루프린트에서 각 투사체별로 지정) ---
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects")
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Effects")
 	TObjectPtr<UNiagaraSystem> ExplosionVFX;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects")
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Effects")
 	TObjectPtr<USoundBase> ExplosionSound;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects")
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Effects")
 	TObjectPtr<USoundBase> BounceSound;
 
 	// --- 런타임 상태 ---
@@ -68,4 +81,5 @@ protected:
 	void OnProjectileHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 
 	void Explode();
+	void ApplyRadialKnockback();
 };

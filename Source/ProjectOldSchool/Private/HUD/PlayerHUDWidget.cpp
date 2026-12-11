@@ -17,11 +17,27 @@ void UPlayerHUDWidget::NativeConstruct()
     if (HitmarkerImage) HitmarkerImage->SetVisibility(ESlateVisibility::Hidden);
     if (DamageIndicatorImage) DamageIndicatorImage->SetVisibility(ESlateVisibility::Hidden);
 
+    // 시작 시 상호작용 프롬프트 및 열쇠 아이콘 숨김
+    if (InteractPromptContainer)
+    {
+        InteractPromptContainer->SetVisibility(ESlateVisibility::Collapsed);
+    }
+    else if (InteractPromptText)
+    {
+        InteractPromptText->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    if (RedKeyIcon)    RedKeyIcon->SetVisibility(ESlateVisibility::Collapsed);
+    if (BlueKeyIcon)   BlueKeyIcon->SetVisibility(ESlateVisibility::Collapsed);
+    if (YellowKeyIcon) YellowKeyIcon->SetVisibility(ESlateVisibility::Collapsed);
+
     if (AFPSCharacter* Player = Cast<AFPSCharacter>(GetOwningPlayerPawn()))
     {
         Player->OnHealthChanged.AddDynamic(this, &UPlayerHUDWidget::HandleHealthChanged);
         Player->OnWeaponEquipped.AddDynamic(this, &UPlayerHUDWidget::HandleWeaponEquipped);
         Player->OnDamageTakenDirection.AddDynamic(this, &UPlayerHUDWidget::HandleDamageDirection);
+        Player->OnInteractTargetChanged.AddDynamic(this, &UPlayerHUDWidget::HandleInteractTargetChanged);
+        Player->OnKeyInventoryChanged.AddDynamic(this, &UPlayerHUDWidget::HandleKeyInventoryChanged);
 
         // 초기 체력 및 무기 상태 즉시 반영
         HandleHealthChanged(Player->GetCurrentHealth(), Player->GetMaxHealth());
@@ -29,6 +45,12 @@ void UPlayerHUDWidget::NativeConstruct()
         {
             HandleWeaponEquipped(Player->GetCurrentWeapon());
         }
+
+        // 이미 보유 중인 열쇠가 있다면 초기 아이콘 동기화
+        if (IKeyHolderInterface::Execute_HasKey(Player, EKeyType::RedKey))    HandleKeyInventoryChanged(EKeyType::RedKey, true);
+        if (IKeyHolderInterface::Execute_HasKey(Player, EKeyType::BlueKey))   HandleKeyInventoryChanged(EKeyType::BlueKey, true);
+        if (IKeyHolderInterface::Execute_HasKey(Player, EKeyType::YellowKey)) HandleKeyInventoryChanged(EKeyType::YellowKey, true);
+        if (IKeyHolderInterface::Execute_HasKey(Player, EKeyType::MasterKey)) HandleKeyInventoryChanged(EKeyType::MasterKey, true);
     }
 }
 void UPlayerHUDWidget::HandleWeaponEquipped(AWeaponBase* NewWeapon)
@@ -111,4 +133,57 @@ void UPlayerHUDWidget::HideDamageIndicator()
 	{
 		DamageIndicatorImage->SetVisibility(ESlateVisibility::Hidden);
 	}
+}
+
+void UPlayerHUDWidget::HandleInteractTargetChanged(bool bCanInteract, FText PromptText)
+{
+    const ESlateVisibility NewVis = bCanInteract ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+
+    if (InteractPromptContainer)
+    {
+        InteractPromptContainer->SetVisibility(NewVis);
+    }
+
+    if (InteractPromptText)
+    {
+        if (bCanInteract)
+        {
+            const FText FormattedPrompt = FText::Format(FText::FromString(TEXT("[E] {0}")), PromptText);
+            InteractPromptText->SetText(FormattedPrompt);
+        }
+
+        if (!InteractPromptContainer)
+        {
+            InteractPromptText->SetVisibility(NewVis);
+        }
+    }
+}
+
+void UPlayerHUDWidget::HandleKeyInventoryChanged(EKeyType KeyType, bool bHasKey)
+{
+    const ESlateVisibility NewVis = bHasKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+
+    switch (KeyType)
+    {
+    case EKeyType::RedKey:
+        if (RedKeyIcon) RedKeyIcon->SetVisibility(NewVis);
+        break;
+
+    case EKeyType::BlueKey:
+        if (BlueKeyIcon) BlueKeyIcon->SetVisibility(NewVis);
+        break;
+
+    case EKeyType::YellowKey:
+        if (YellowKeyIcon) YellowKeyIcon->SetVisibility(NewVis);
+        break;
+
+    case EKeyType::MasterKey:
+        if (RedKeyIcon)    RedKeyIcon->SetVisibility(NewVis);
+        if (BlueKeyIcon)   BlueKeyIcon->SetVisibility(NewVis);
+        if (YellowKeyIcon) YellowKeyIcon->SetVisibility(NewVis);
+        break;
+
+    default:
+        break;
+    }
 }

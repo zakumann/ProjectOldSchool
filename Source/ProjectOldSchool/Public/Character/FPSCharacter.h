@@ -5,13 +5,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Weapon/WeaponDataAsset.h"
+#include "Interaction/KeyHolderInterface.h"
 #include "FPSCharacter.generated.h"
 
 class UCameraComponent;
 class USkeletalMeshComponent;
 class UInputMappingContext;
 class UInputAction;
-class UWeaponDataAsset;
+class UDataTable;
 class AWeaponBase;
 class UPlayerHUDWidget;
 struct FInputActionValue;
@@ -20,9 +21,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChangedSignature, float, C
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDamageTakenDirectionSignature, float, DamageAngleDegrees);
 // 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnInteractTargetChangedSignature, bool, bCanInteract, FText, PromptText);
+// UI에 보유 열쇠 목록 갱신을 알리는 이벤트 (열쇠 아이콘 표시용)
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnKeyInventoryChangedSignature, EKeyType, KeyType, bool, bHasKey);
 
 UCLASS()
-class PROJECTOLDSCHOOL_API AFPSCharacter : public ACharacter
+class PROJECTOLDSCHOOL_API AFPSCharacter : public ACharacter, public IKeyHolderInterface
 {
 	GENERATED_BODY()
 
@@ -74,6 +78,9 @@ protected:
     TObjectPtr<UInputAction> FireAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+    TObjectPtr<UInputAction> InteractAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
     TObjectPtr<UInputAction> ReloadAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
@@ -119,6 +126,13 @@ protected:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Speed")
     float CrouchSpeed = 400.0f;
 
+    // --- 상호작용(Interaction) 설정 ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
+    float InteractDistance = 250.f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
+    float InteractCheckInterval = 0.1f;
+
     // --- 무기 시스템 ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapons")
     TArray<TObjectPtr<UWeaponDataAsset>> DefaultWeapons;
@@ -129,11 +143,14 @@ protected:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapons")
     TObjectPtr<AWeaponBase> CurrentWeapon;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
+    TObjectPtr<UDataTable> AmmoConfigDataTable;
+
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
     TMap<EAmmoType, int32> AmmoPool;
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
-    TMap<EAmmoType, int32> MaxAmmoLimits;
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
+    TMap<EAmmoType, int32> CachedMaxAmmoLimits;
 
     // --- Stats ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
@@ -145,6 +162,10 @@ protected:
     FTimerHandle WeaponSwapTimerHandle;
     int32 PendingWeaponSlotIndex = INDEX_NONE;
     bool bIsSwappingWeapon = false;
+
+    // --- 열쇠 저장용 ---
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Keys")
+    TSet<EKeyType> OwnedKeys;
 
     // --- UI ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
@@ -162,6 +183,7 @@ protected:
     void FireWeapon();
     void FireWeaponPressed();
     void ReloadWeapon();
+    void TryInteract();
 
     void EquipSlot1();
     void EquipSlot2();
@@ -202,6 +224,11 @@ public:
 
     int32 ConsumeAmmo(EAmmoType AmmoType, int32 RequestedAmount);
 
+    // --- IKeyHolderInterface 구현 ---
+    virtual bool HasKey_Implementation(EKeyType RequiredKey) const override;
+    virtual void AddKey_Implementation(EKeyType KeyToAdd) override;
+    virtual void ConsumeKey_Implementation(EKeyType KeyToConsume) override;
+
     // ---- 델리게이트 ---
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
@@ -212,6 +239,12 @@ public:
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnDamageTakenDirectionSignature OnDamageTakenDirection;
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
+    FOnInteractTargetChangedSignature OnInteractTargetChanged;
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
+    FOnKeyInventoryChangedSignature OnKeyInventoryChanged;
 
     UFUNCTION(BlueprintPure, Category = "Stats")
     float GetCurrentHealth() const { return CurrentHealth; }
@@ -224,11 +257,19 @@ public:
     bool PickupWeapon(UWeaponDataAsset* WeaponToUnlock, int32 BonusAmmo = 0);
 
 private:
+    void InitializeAmmoFromDataTable();
     void UpdateCrouchCamera();
     void CycleWeapon(int32 Direction);
+    void CheckInteractableFocus();
+    AActor* TraceInteractableActor(FHitResult& OutHit) const;
 
     // CameraInterpolocationSpeed
     FTimerHandle CrouchTimerHandle;
+    FTimerHandle InteractFocusTimerHandle;
+    TWeakObjectPtr<AActor> FocusedInteractActor;
+    FText LastPromptText;
+    bool bLastCanInteract = false;
+
     float DefaultCameraZ = 0.0f;
     float TargetCameraZ = 0.0f;
 
