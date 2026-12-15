@@ -18,6 +18,7 @@ class UPlayerHUDWidget;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChangedSignature, float, CurrentHealth, float, MaxHealth);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnArmorChangedSignature, float, CurrentArmor, float, MaxArmor);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDamageTakenDirectionSignature, float, DamageAngleDegrees);
 // 무기 교체 시 UI가 새 무기의 델리게이트를 구독하도록 알리는 이벤트
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponEquippedSignature, AWeaponBase*, NewWeapon);
@@ -156,8 +157,24 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
     float MaxHealth = 100.f;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	float OverhealMaxHealth = 200.f; // 메가헬스 등 초과 회복 상한선
+
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
     float CurrentHealth;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	float MaxArmor = 100.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+	float OverchargeMaxArmor = 200.f; // 메가아머 등 초과 충전 상한선
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
+	float CurrentArmor = 0.f;
+
+    // 아머가 흡수할 데미지 비율 (0.5 = 50%는 아머가 흡수, 50%는 체력 차감)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ArmorAbsorptionRatio = 0.5f;
 
     FTimerHandle WeaponSwapTimerHandle;
     int32 PendingWeaponSlotIndex = INDEX_NONE;
@@ -238,6 +255,9 @@ public:
     FOnHealthChangedSignature OnHealthChanged;
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
+	FOnArmorChangedSignature OnArmorChanged;
+
+    UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnDamageTakenDirectionSignature OnDamageTakenDirection;
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
@@ -251,6 +271,18 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Stats")
     float GetMaxHealth() const { return MaxHealth; }
+
+    UFUNCTION(BlueprintCallable, Category = "Stats")
+	bool Heal(float Amount, bool bCanOverheal = false);
+
+	UFUNCTION(BlueprintCallable, Category = "Stats")
+	bool AddArmor(float Amount, bool bCanOvercharge = false);
+
+	UFUNCTION(BlueprintPure, Category = "Stats")
+	float GetCurrentArmor() const { return CurrentArmor; }
+
+	UFUNCTION(BlueprintPure, Category = "Stats")
+	float GetMaxArmor() const { return MaxArmor; }
 
     // 필드에서 무기를 습득했을 때 호출 (이미 보유 중이면 탄약만 추가)
     UFUNCTION(BlueprintCallable, Category = "Weapons")

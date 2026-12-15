@@ -12,6 +12,7 @@
 #include "DrawDebugHelpers.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "Perception/AISense_Hearing.h"
 #include "Character/EnemyBase.h"
 #include "Character/FPSCharacter.h"
 
@@ -119,6 +120,18 @@ void AWeaponBase::Fire()
     else
     {
         PerformHitscan();
+    }
+
+    if(OwnerPawn)
+    {
+        // 1.0f = 기본 소음 크기, 2500.f = 최대 전달 거리
+        UAISense_Hearing::ReportNoiseEvent(
+            GetWorld(),
+            OwnerPawn->GetActorLocation(),
+            1.0f,
+            OwnerPawn,
+            2500.f
+        );
     }
 }
 

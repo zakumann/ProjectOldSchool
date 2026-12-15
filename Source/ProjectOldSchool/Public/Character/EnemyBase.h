@@ -6,6 +6,19 @@
 #include "GameFramework/Character.h"
 #include "EnemyBase.generated.h"
 
+class UAnimMontage;
+class UBehaviorTree;
+class AEnemyProjectile;
+class USoundBase;
+
+UENUM(BlueprintType)
+enum class EEnemyCombatType : uint8
+{
+	Melee       UMETA(DisplayName = "근거리 전용"),
+	Ranged      UMETA(DisplayName = "원거리 전용"),
+	Hybrid      UMETA(DisplayName = "근거리 + 원거리 복합")
+};
+
 UCLASS()
 class PROJECTOLDSCHOOL_API AEnemyBase : public ACharacter
 {
@@ -17,9 +30,69 @@ public:
 
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 
+    // --- AI & 전투 인터페이스 ---
+	UBehaviorTree* GetBehaviorTree() const { return BehaviorTreeAsset; }
+	EEnemyCombatType GetCombatType() const { return CombatType; }
+	float GetMeleeRange() const { return MeleeAttackRange; }
+	float GetRangedRange() const { return RangedAttackRange; }
+	bool IsDead() const { return bIsDead; }
+
+	// Behavior Tree Task에서 호출할 공격 함수
+	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
+	void PerformMeleeAttack();
+
+	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
+	void PerformRangedAttack();
+
+	UFUNCTION(BlueprintCallable, Category = "AI")
+	void OnPlayerDetected(AActor* DetectedActor);
+
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+
+    // --- AI 설정 ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI")
+	TObjectPtr<UBehaviorTree> BehaviorTreeAsset;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat")
+	EEnemyCombatType CombatType = EEnemyCombatType::Melee;
+
+    // --- 근거리 스탯 ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Melee", meta = (EditCondition = "CombatType != EEnemyCombatType::Ranged"))
+	float MeleeAttackRange = 180.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Melee", meta = (EditCondition = "CombatType != EEnemyCombatType::Ranged"))
+	float MeleeDamage = 20.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Melee", meta = (EditCondition = "CombatType != EEnemyCombatType::Ranged"))
+	TObjectPtr<UAnimMontage> MeleeAttackMontage;
+
+    // --- 원거리 스탯 ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	float RangedAttackRange = 1500.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	float RangedDamage = 15.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	float ProjectileSpeed = 1200.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	TSubclassOf<AEnemyProjectile> ProjectileClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	FName MuzzleSocketName = FName("MuzzleSocket");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	TObjectPtr<UAnimMontage> RangedAttackMontage;
+
+		// 적대 전환(플레이어 발견) 시 재생할 포효/경고음
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Audio")
+	TObjectPtr<USoundBase> AlertSound;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "AI")
+	bool bHasAlerted = false;
 
     // --- 체력 스탯 ---
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")

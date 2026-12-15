@@ -6,12 +6,25 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetMathLibrary.h"
+#include "Combat/EnemyProjectile.h"
+#include "AI/EnemyAIController.h"
+#include "Perception/AISense_Hearing.h"
 
 // Sets default values
 AEnemyBase::AEnemyBase()
 {
  	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
+
+    // 스폰(AEnemySpawner)되자마자 AIController가 즉시 빙의하도록 설정 (매우 중요!)
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+
+    // 이동 방향으로 부드럽게 회전
+	bUseControllerRotationYaw = false;
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 540.f, 0.f);
 
 	// 캡슐이 Visibility 트레이스(총알)를 막지 않고, 실제 스켈레탈 메시가 맞도록 콜리전 설정
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
@@ -22,31 +35,58 @@ AEnemyBase::AEnemyBase()
 
 // Called when the game starts or when spawned
 void AEnemyBase::BeginPlay()
+
 {
 	Super::BeginPlay();
 	CurrentHealth = MaxHealth;
 }
 
-float AEnemyBase::TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser)
+void AEnemyBase::OnPlayerDetected(AActor* DetectedActor)
 {
-    if (bIsDead || DamageAmount <= 0.f) return 0.f;
+	if (bIsDead || bHasAlerted || !DetectedActor) return;
 
-    const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	bHasAlerted = true;
 
-    CurrentHealth = FMath::Clamp(CurrentHealth - ActualDamage, 0.f, MaxHealth);
-
-    if (CurrentHealth <= 0.f)
-    {
-        Die();
-    }
-    else
-    {
-        HandleHitReact();
-    }
-
-    return ActualDamage;
+	if (AlertSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, AlertSound, GetActorLocation());
+	}
 }
 
+float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	if (bIsDead || DamageAmount <= 0.f)
+	{
+		return 0.f;
+	}
+
+	const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+
+	// 1. 체력 차감
+	CurrentHealth = FMath::Clamp(CurrentHealth - ActualDamage, 0.f, MaxHealth);
+
+	// 2. 사망 및 피격 분기
+	if (CurrentHealth <= 0.f)
+	{
+		Die();
+	}
+	else
+	{
+		HandleHitReact();
+
+		// 3. 살아남았다면 공격자를 즉시 타겟으로 지정해 적대 전환
+		AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
+		if (Attacker)
+		{
+			if (AEnemyAIController* AICon = Cast<AEnemyAIController>(GetController()))
+			{
+				AICon->SetAlertTarget(Attacker);
+			}
+		}
+	}
+
+	return ActualDamage;
+}
 void AEnemyBase::HandleHitReact()
 {
     // 피격 애니메이션 재생 (산탄총처럼 여러 발이 동시에 맞을 때 경직이 겹치는 걸 방지하려면 조건 추가 가능)
@@ -89,6 +129,85 @@ void AEnemyBase::Die()
 
     // 4. 일정 시간 뒤 액터 제거
     SetLifeSpan(DestroyDelay);
+}
+
+void AEnemyBase::PerformMeleeAttack()
+{
+    if (bIsDead) return;
+
+	if (MeleeAttackMontage && GetMesh())
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(MeleeAttackMontage);
+		}
+	}
+
+	// 전방 근접 구체 판정 (Sweep)
+	const FVector Start = GetActorLocation();
+	const FVector End = Start + (GetActorForwardVector() * MeleeAttackRange);
+
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(this);
+
+	FHitResult HitResult;
+	const bool bHit = GetWorld()->SweepSingleByChannel(
+		HitResult,
+		Start,
+		End,
+		FQuat::Identity,
+		ECC_Pawn,
+		FCollisionShape::MakeSphere(50.f),
+		Params
+	);
+
+	if (bHit && HitResult.GetActor() == UGameplayStatics::GetPlayerPawn(GetWorld(), 0))
+	{
+		UGameplayStatics::ApplyDamage(
+			HitResult.GetActor(),
+			MeleeDamage,
+			GetController(),
+			this,
+			UDamageType::StaticClass()
+		);
+	}
+}
+
+void AEnemyBase::PerformRangedAttack()
+{
+    if (bIsDead || !ProjectileClass) return;
+
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+	if (!PlayerPawn) return;
+
+	if (RangedAttackMontage && GetMesh())
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(RangedAttackMontage);
+		}
+	}
+
+	// 소켓이 있으면 소켓 위치에서, 없으면 가슴 높이 전방에서 발사
+	FVector SpawnLoc = GetActorLocation() + (GetActorForwardVector() * 60.f) + FVector(0.f, 0.f, 40.f);
+	if (GetMesh() && GetMesh()->DoesSocketExist(MuzzleSocketName))
+	{
+		SpawnLoc = GetMesh()->GetSocketLocation(MuzzleSocketName);
+	}
+
+	// 플레이어 중심부를 향해 투사체 조준
+	const FVector TargetLoc = PlayerPawn->GetActorLocation() + FVector(0.f, 0.f, 40.f);
+	const FRotator AimRot = UKismetMathLibrary::FindLookAtRotation(SpawnLoc, TargetLoc);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.Instigator = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	if (AEnemyProjectile* Proj = GetWorld()->SpawnActor<AEnemyProjectile>(ProjectileClass, SpawnLoc, AimRot, SpawnParams))
+	{
+		Proj->InitProjectile(RangedDamage, ProjectileSpeed);
+	}
 }
 
 // Called every frame

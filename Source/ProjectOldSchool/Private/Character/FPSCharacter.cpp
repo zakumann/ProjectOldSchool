@@ -51,6 +51,7 @@ void AFPSCharacter::BeginPlay()
 {
 	Super::BeginPlay();
     CurrentHealth = MaxHealth;
+    CurrentArmor = 0.f; // 시작 시 아머 0 (필요 시 조정)
 
     // 블루프린트에서 바꾼 속도 값을 반영
     if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
@@ -712,28 +713,36 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
     if (CurrentHealth <= 0.f || DamageAmount <= 0.f) return 0.f;
 
     const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+    
+    // 1. 아머 피해 분산 계산
+	float HealthDamage = ActualDamage;
+	if (CurrentArmor > 0.f && ArmorAbsorptionRatio > 0.f)
+	{
+		const float DesiredAbsorb = ActualDamage * ArmorAbsorptionRatio;
+		const float ActualAbsorb = FMath::Min(CurrentArmor, DesiredAbsorb);
+
+		CurrentArmor = FMath::Clamp(CurrentArmor - ActualAbsorb, 0.f, OverchargeMaxArmor);
+		HealthDamage = ActualDamage - ActualAbsorb;
+
+		OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
+	}
+
     CurrentHealth = FMath::Clamp(CurrentHealth - ActualDamage, 0.f, MaxHealth);
 
-    // 1. 체력 UI 갱신 알림
+    // 2. 체력 UI 갱신 알림
     OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
 
-    // 2. 자폭(유탄/로켓 근접 폭발)이 아닌 외부 공격일 때만 피격 방향 각도 계산 (공격자 액터가 있을 경우)
+    // 3. 자폭(유탄/로켓 근접 폭발)이 아닌 외부 공격일 때만 피격 방향 각도 계산 (공격자 액터가 있을 경우)
     AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
-    if (Attacker && Attacker != this)
-    {
-        FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
-        FVector Forward = GetActorForwardVector().GetSafeNormal2D();
-        FVector Right = GetActorRightVector().GetSafeNormal2D();
+	if (Attacker)
+	{
+		FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+		FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+		FVector Right = GetActorRightVector().GetSafeNormal2D();
 
-        // 내적(앞/뒤)과 외적 부호(좌/우)를 이용해 -180 ~ +180도 각도 산출
-        // 0도 = 정면, +90도 = 우측, -90도 = 좌측, ±180도 = 후면
-        const float ForwardDot = FVector::DotProduct(Forward, ToAttacker);
-        const float RightDot = FVector::DotProduct(Right, ToAttacker);
-        const float AngleRad = FMath::Atan2(RightDot, ForwardDot);
-        const float AngleDeg = FMath::RadiansToDegrees(AngleRad);
-
-        OnDamageTakenDirection.Broadcast(AngleDeg);
-    }
+		const float AngleRad = FMath::Atan2(FVector::DotProduct(Right, ToAttacker), FVector::DotProduct(Forward, ToAttacker));
+		OnDamageTakenDirection.Broadcast(FMath::RadiansToDegrees(AngleRad));
+	}
 
     if (CurrentHealth <= 0.f)
     {
@@ -745,4 +754,28 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
     }
 
     return ActualDamage;
+}
+
+bool AFPSCharacter::Heal(float Amount, bool bCanOverheal)
+{
+	if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
+
+	const float Limit = bCanOverheal ? OverhealMaxHealth : MaxHealth;
+	if (CurrentHealth >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
+
+	CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, Limit);
+	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
+	return true;
+}
+
+bool AFPSCharacter::AddArmor(float Amount, bool bCanOvercharge)
+{
+	if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
+
+	const float Limit = bCanOvercharge ? OverchargeMaxArmor : MaxArmor;
+	if (CurrentArmor >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
+
+	CurrentArmor = FMath::Clamp(CurrentArmor + Amount, 0.f, Limit);
+	OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
+	return true;
 }
