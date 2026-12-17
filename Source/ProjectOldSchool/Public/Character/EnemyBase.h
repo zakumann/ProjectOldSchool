@@ -36,13 +36,20 @@ public:
 	float GetMeleeRange() const { return MeleeAttackRange; }
 	float GetRangedRange() const { return RangedAttackRange; }
 	bool IsDead() const { return bIsDead; }
+	//UEnemyAnimInstance에서 접근용
+	UAnimSequence* GetIdleAnim() const { return IdleAnim; }
+	UAnimSequence* GetMoveAnim() const { return MoveAnim; }
+
 
 	// Behavior Tree Task에서 호출할 공격 함수
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
-	void PerformMeleeAttack();
+	float PerformMeleeAttack(); // 반환값: 공격 지속 시간(초)
 
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
-	void PerformRangedAttack();
+	float PerformRangedAttack();
+
+	// 몽타주의 AnimNotify_EnemyAttack 시점에 호출
+	void ExecuteAttackHit();
 
 	UFUNCTION(BlueprintCallable, Category = "AI")
 	void OnPlayerDetected(AActor* DetectedActor);
@@ -87,7 +94,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	TObjectPtr<UAnimMontage> RangedAttackMontage;
 
-		// 적대 전환(플레이어 발견) 시 재생할 포효/경고음
+	// 적대 전환(플레이어 발견) 시 재생할 포효/경고음
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Audio")
 	TObjectPtr<USoundBase> AlertSound;
 
@@ -111,9 +118,26 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
     TObjectPtr<UAnimMontage> DeathMontage;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Locomotion")
+	TObjectPtr<UAnimSequence> IdleAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Locomotion")
+	TObjectPtr<UAnimSequence> MoveAnim;
+
     // 사망 후 시체가 월드에 남아있는 시간(초)
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
     float DestroyDelay = 3.0f;
+
+	// 몽타주가 없을 때의 공격 지속 시간(초)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat")
+    float DefaultAttackDuration = 0.8f;
+
+    float BeginAttack(UAnimMontage* Montage, bool bRanged);
+    void DealMeleeDamage();
+    void SpawnRangedProjectile();
+
+    bool bAttackPending = false;
+    bool bPendingRanged = false;
 
     virtual void HandleHitReact();
     virtual void Die();

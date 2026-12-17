@@ -10,6 +10,8 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Combat/EnemyProjectile.h"
 #include "AI/EnemyAIController.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimNotify_EnemyAttack.h"
 #include "Perception/AISense_Hearing.h"
 
 // Sets default values
@@ -118,6 +120,12 @@ void AEnemyBase::Die()
         if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
         {
             AnimInst->Montage_Play(DeathMontage);
+
+            // 몽타주가 끝나도 다시 일어서지 않도록 마지막 포즈 유지
+            if (FAnimMontageInstance* Instance = AnimInst->GetActiveInstanceForMontage(DeathMontage))
+            {
+                Instance->bEnableAutoBlendOut = false;
+            }
         }
     }
     else if (GetMesh())
@@ -131,17 +139,10 @@ void AEnemyBase::Die()
     SetLifeSpan(DestroyDelay);
 }
 
-void AEnemyBase::PerformMeleeAttack()
+void AEnemyBase::DealMeleeDamage()
 {
     if (bIsDead) return;
 
-	if (MeleeAttackMontage && GetMesh())
-	{
-		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
-		{
-			AnimInst->Montage_Play(MeleeAttackMontage);
-		}
-	}
 
 	// 전방 근접 구체 판정 (Sweep)
 	const FVector Start = GetActorLocation();
@@ -173,20 +174,13 @@ void AEnemyBase::PerformMeleeAttack()
 	}
 }
 
-void AEnemyBase::PerformRangedAttack()
+void AEnemyBase::SpawnRangedProjectile()
 {
     if (bIsDead || !ProjectileClass) return;
 
 	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
 	if (!PlayerPawn) return;
 
-	if (RangedAttackMontage && GetMesh())
-	{
-		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
-		{
-			AnimInst->Montage_Play(RangedAttackMontage);
-		}
-	}
 
 	// 소켓이 있으면 소켓 위치에서, 없으면 가슴 높이 전방에서 발사
 	FVector SpawnLoc = GetActorLocation() + (GetActorForwardVector() * 60.f) + FVector(0.f, 0.f, 40.f);
@@ -210,6 +204,63 @@ void AEnemyBase::PerformRangedAttack()
 	}
 }
 
+float AEnemyBase::PerformMeleeAttack()
+{
+    return BeginAttack(MeleeAttackMontage, false);
+}
+
+float AEnemyBase::PerformRangedAttack()
+{
+    return BeginAttack(RangedAttackMontage, true);
+}
+
+float AEnemyBase::BeginAttack(UAnimMontage* Montage, bool bRanged)
+{
+	if (bIsDead) return 0.f;
+
+    bAttackPending = true;
+    bPendingRanged = bRanged;
+
+    float Duration = DefaultAttackDuration;
+    bool bHasNotify = false;
+
+    UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+    if (AnimInst && Montage)
+    {
+        const float Length = AnimInst->Montage_Play(Montage);
+        if (Length > 0.f)
+        {
+            Duration = Length / FMath::Max(Montage->RateScale, KINDA_SMALL_NUMBER);
+            bHasNotify = Montage->Notifies.ContainsByPredicate([](const FAnimNotifyEvent& Event)
+            {
+                return Event.Notify && Event.Notify->IsA<UAnimNotify_EnemyAttack>();
+            });
+        }
+    }
+
+    // 몽타주 트랙에 Notify가 없으면 기존처럼 즉시 판정
+    if (!bHasNotify)
+    {
+        ExecuteAttackHit();
+    }
+    return Duration;
+}
+
+void AEnemyBase::ExecuteAttackHit()
+{
+    if (bIsDead || !bAttackPending) return;
+    bAttackPending = false; // 공격 1회당 판정 1회
+
+    if (bPendingRanged)
+    {
+        SpawnRangedProjectile();
+    }
+    else
+    {
+        DealMeleeDamage();
+    }
+}
+
 // Called every frame
 void AEnemyBase::Tick(float DeltaTime)
 {
@@ -223,4 +274,3 @@ void AEnemyBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
 }
-

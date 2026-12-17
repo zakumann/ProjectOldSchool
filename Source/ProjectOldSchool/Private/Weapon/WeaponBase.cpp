@@ -9,12 +9,14 @@
 #include "Animation/AnimMontage.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
-#include "DrawDebugHelpers.h"
+
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Perception/AISense_Hearing.h"
 #include "Character/EnemyBase.h"
 #include "Character/FPSCharacter.h"
+#include "NiagaraComponent.h"
+#include "Camera/CameraComponent.h"
 
 namespace
 {
@@ -27,9 +29,15 @@ namespace
 AWeaponBase::AWeaponBase()
 {
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	MeshComp = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("MeshComp"));
 	MeshComp->SetCastShadow(false); // 1인칭 그림자 제거
+
+    // [추가] 총기 메시에도 1인칭 렌더링 및 소유자 전용 가시성 적용
+    MeshComp->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    MeshComp->bOnlyOwnerSee = true;
+    MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    MeshComp->bUseAttachParentBound = true;
 	RootComponent = MeshComp;
 }
 
@@ -43,6 +51,12 @@ void AWeaponBase::InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn,
     {
         MeshComp->SetSkeletalMesh(WeaponData->WeaponMesh);
         bIsUnlocked = WeaponData->bUnlockedByDefault; // 데이터 에셋 설정에 따라 초기 해금 결정
+
+        if (OwnerArmMesh && MeshComp)
+        {
+            // 팔 메쉬가 애니메이션과 본 트랜스폼을 먼저 갱신한 뒤 무기 메쉬가 갱신되도록 보장
+            MeshComp->AddTickPrerequisiteComponent(OwnerArmMesh);
+        }
 
         if (WeaponData->bUsesAmmo)
         {
@@ -95,6 +109,9 @@ void AWeaponBase::Fire()
     {
         if (CurrentMagAmmo <= 0)
         {
+            // 누르고 있어도 FireRate 간격으로만 반응
+            LastFireTime = CurrentTime;
+
             // 빈 총 소리 재생 후 자동 재장전
             if (WeaponData->EmptyDryFireSound)
             {
@@ -176,7 +193,7 @@ void AWeaponBase::PlayFireEffects()
     // 2. 총구 화염(Muzzle Flash) 나이아가라 파티클 스폰
     if (WeaponData->MuzzleFlashVFX && MeshComp && MeshComp->GetSkeletalMeshAsset())
     {
-        UNiagaraFunctionLibrary::SpawnSystemAttached(
+        UNiagaraComponent* MuzzleComp = UNiagaraFunctionLibrary::SpawnSystemAttached(
             WeaponData->MuzzleFlashVFX,
             MeshComp,
             WeaponData->MuzzleSocketName,
@@ -185,6 +202,13 @@ void AWeaponBase::PlayFireEffects()
             EAttachLocation::SnapToTarget,
             true // 파티클 재생 종료 시 자동 소멸
         );
+
+        // [추가] 이펙트 역시 벽 뚫림(클리핑) 방지 적용
+        if (MuzzleComp)
+        {
+            MuzzleComp->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+            MuzzleComp->SetOnlyOwnerSee(true);
+        }
     }
 }
 
@@ -414,7 +438,8 @@ void AWeaponBase::PlayEquipAnimation()
     {
         if (UAnimInstance* ArmAnimInst = OwnerArmMesh->GetAnimInstance())
         {
-            ArmAnimInst->Montage_Play(WeaponData->ArmEquipMontage);
+            // Blend In 0: 첫 프레임부터 꺼내기 포즈 적용
+            ArmAnimInst->Montage_PlayWithBlendIn(WeaponData->ArmEquipMontage, FAlphaBlendArgs(0.f));
             OwnerArmMesh->TickAnimation(0.f, false);
             OwnerArmMesh->RefreshBoneTransforms();
         }
@@ -508,9 +533,6 @@ void AWeaponBase::PerformHitscan()
             QueryParams
         );
 
-        // 디버그 라인 (테스트 후 제거)
-        DrawDebugLine(GetWorld(), EyeLocation, bHit ? HitResult.ImpactPoint : TraceEnd, FColor::Red, false, 1.0f);
-
         if (bHit && HitResult.GetActor())
         {
             SpawnImpactEffects(HitResult);
@@ -555,14 +577,45 @@ void AWeaponBase::FireProjectile()
     FCollisionQueryParams QueryParams;
     QueryParams.AddIgnoredActor(this);
     QueryParams.AddIgnoredActor(OwnerPawn);
-
+    
     const bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, EyeLocation, TraceEnd, ECC_Visibility, QueryParams);
     const FVector TargetPoint = bHit ? HitResult.ImpactPoint : TraceEnd;
-
+     
     FVector MuzzleLocation = EyeLocation + (EyeRotation.Vector() * 50.f);
     if (MeshComp && MeshComp->DoesSocketExist(WeaponData->MuzzleSocketName))
     {
         MuzzleLocation = MeshComp->GetSocketLocation(WeaponData->MuzzleSocketName);
+    }
+
+    const FVector ForwardOffset = EyeRotation.Vector() * 40.f;
+    const FVector RightOffset = FRotationMatrix(EyeRotation).GetUnitAxis(EAxis::Y) * 12.f; // 중앙 배치라면 0.f
+    const FVector UpOffset = FRotationMatrix(EyeRotation).GetUnitAxis(EAxis::Z) * -10.f;
+
+/*    FVector MuzzleLocation = EyeLocation + ForwardOffset + RightOffset + UpOffset;
+
+    // 만약 벽이 바로 코앞(40cm 이내)에 있다면 카메라 눈위치 바로 앞에서 스폰되도록 클램핑
+    if (bHit && HitResult.Distance < 40.f)
+    {
+        MuzzleLocation = EyeLocation + (EyeRotation.Vector() * (HitResult.Distance * 0.5f));
+    }*/
+
+    // 화면에 보이는 총구 위치로 보정 (1인칭 FOV 반영, Scale은 무시)
+    if (const AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn))
+    {
+        if (UCameraComponent* Camera = Character->GetFirstPersonCamera())
+        {
+            FMinimalViewInfo View;
+            Camera->GetCameraView(0.f, View);
+            MuzzleLocation = View.TransformWorldToFirstPerson(MuzzleLocation, true);
+        }
+    }
+
+    // 총구가 벽 너머이거나 목표보다 앞서면 눈 위치에서 발사
+    FHitResult BlockHit;
+    const bool bBlocked = GetWorld()->LineTraceSingleByChannel(BlockHit, EyeLocation, MuzzleLocation, ECC_Visibility, QueryParams);
+    if (bBlocked || FVector::DotProduct(TargetPoint - MuzzleLocation, EyeRotation.Vector()) <= 0.f)
+    {
+        MuzzleLocation = EyeLocation;
     }
 
     const FRotator SpawnRotation = (TargetPoint - MuzzleLocation).Rotation();
@@ -623,4 +676,3 @@ void AWeaponBase::BeginPlay()
 	Super::BeginPlay();
 	
 }
-

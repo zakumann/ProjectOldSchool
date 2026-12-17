@@ -213,6 +213,9 @@ protected:
     void EquipPrevWeapon();
 
     void FinishWeaponSwap();
+    void Die();
+
+    bool bIsDead = false;
 public:	
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
@@ -221,6 +224,8 @@ public:
 
     void EquipWeapon(int32 SlotIndex);
     USkeletalMeshComponent* GetFirstPersonArm() const { return FirstPersonArm; }
+    UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
+    bool IsDead() const { return bIsDead; }
 
     // UI에서 현재 장착된 무기를 참조할 수 있도록 Getter 추가
     UFUNCTION(BlueprintPure, Category = "Weapons")
@@ -290,13 +295,13 @@ public:
 
 private:
     void InitializeAmmoFromDataTable();
-    void UpdateCrouchCamera();
+    void UpdateCrouchCamera(float DeltaTime);
     void CycleWeapon(int32 Direction);
     void CheckInteractableFocus();
     AActor* TraceInteractableActor(FHitResult& OutHit) const;
 
     // CameraInterpolocationSpeed
-    FTimerHandle CrouchTimerHandle;
+
     FTimerHandle InteractFocusTimerHandle;
     TWeakObjectPtr<AActor> FocusedInteractActor;
     FText LastPromptText;

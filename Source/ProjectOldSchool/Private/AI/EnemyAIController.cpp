@@ -6,6 +6,7 @@
 #include "Perception/AISenseConfig_Hearing.h"
 #include "GameFramework/Character.h"
 #include "Character/EnemyBase.h"
+#include "Character/FPSCharacter.h"
 
 const FName AEnemyAIController::Key_TargetActor(TEXT("TargetActor"));
 const FName AEnemyAIController::Key_CombatType(TEXT("CombatType"));
@@ -79,22 +80,56 @@ void AEnemyAIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus St
 
 void AEnemyAIController::SetAlertTarget(AActor* NewTarget)
 {
-	if (!NewTarget) return;
+	if (!IsValidTarget(NewTarget)) return;
 
 	UBlackboardComponent* BBComp = GetBlackboardComponent();
-	if (!BBComp) return;
+	AEnemyBase* Enemy = Cast<AEnemyBase>(GetPawn());
+	if (!BBComp || !Enemy) return;
 
 	// 이미 적대 상태라면 타겟만 갱신하고 중복 포효 방지
-	const bool bAlreadyAlerted = BBComp->GetValueAsBool(Key_IsAlerted);
-	if (!bAlreadyAlerted)
+	if (!BBComp->GetValueAsBool(Key_IsAlerted))
 	{
 		BBComp->SetValueAsBool(Key_IsAlerted, true);
-
-		if (AEnemyBase* Enemy = Cast<AEnemyBase>(GetPawn()))
-		{
-			Enemy->OnPlayerDetected(NewTarget);
-		}
+		Enemy->OnPlayerDetected(NewTarget);
 	}
 
 	BBComp->SetValueAsObject(Key_TargetActor, NewTarget);
+
+	// 첫 발견 프레임에 MoveTo로 먼저 빠지지 않도록 공격 가능 상태를 즉시 갱신
+	UpdateCombatFlags(NewTarget);
+}
+
+bool AEnemyAIController::IsValidTarget(const AActor* Target) const
+{
+	if (!IsValid(Target) || !Target->IsA<ACharacter>() || Target->IsA<AEnemyBase>()) return false;
+
+	const AFPSCharacter* Player = Cast<AFPSCharacter>(Target);
+	return !Player || !Player->IsDead();
+}
+
+void AEnemyAIController::UpdateCombatFlags(AActor* Target)
+{
+	UBlackboardComponent* BBComp = GetBlackboardComponent();
+	AEnemyBase* Enemy = Cast<AEnemyBase>(GetPawn());
+	if (!BBComp || !Enemy || !Target) return;
+
+	const float Distance = FVector::Dist(Enemy->GetActorLocation(), Target->GetActorLocation());
+	const bool bHasLineOfSight = LineOfSightTo(Target);
+	const EEnemyCombatType Type = Enemy->GetCombatType();
+
+	BBComp->SetValueAsBool(Key_CanMeleeAttack,
+		Type != EEnemyCombatType::Ranged && Distance <= Enemy->GetMeleeRange() && bHasLineOfSight);
+	BBComp->SetValueAsBool(Key_CanRangedAttack,
+		Type != EEnemyCombatType::Melee && Distance <= Enemy->GetRangedRange() && bHasLineOfSight);
+}
+
+void AEnemyAIController::ClearTarget()
+{
+	if (UBlackboardComponent* BBComp = GetBlackboardComponent())
+	{
+		BBComp->SetValueAsBool(Key_CanMeleeAttack, false);
+		BBComp->SetValueAsBool(Key_CanRangedAttack, false);
+		BBComp->SetValueAsBool(Key_IsAlerted, false);
+		BBComp->ClearValue(Key_TargetActor);
+	}
 }

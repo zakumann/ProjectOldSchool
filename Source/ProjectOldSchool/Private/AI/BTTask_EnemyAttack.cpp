@@ -4,10 +4,20 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "AI/EnemyAIController.h"
 #include "Character/EnemyBase.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+namespace
+{
+	struct FEnemyAttackMemory
+	{
+		float Remaining;
+	};
+}
 
 UBTTask_EnemyAttack::UBTTask_EnemyAttack()
 {
 	NodeName = TEXT("Enemy Attack");
+	bNotifyTick = true;
 }
 
 EBTNodeResult::Type UBTTask_EnemyAttack::ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
@@ -36,4 +46,19 @@ EBTNodeResult::Type UBTTask_EnemyAttack::ExecuteTask(UBehaviorTreeComponent& Own
 	}
 
 	return EBTNodeResult::Succeeded;
+}
+
+void UBTTask_EnemyAttack::TickTask(UBehaviorTreeComponent &OwnerComp, uint8 *NodeMemory, float DeltaSeconds)
+{
+	FEnemyAttackMemory* Memory = reinterpret_cast<FEnemyAttackMemory*>(NodeMemory);
+	Memory->Remaining -= DeltaSeconds;
+	if (Memory->Remaining <= 0.f)
+	{
+		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+	}
+}
+
+uint16 UBTTask_EnemyAttack::GetInstanceMemorySize() const
+{
+    return sizeof(FEnemyAttackMemory);
 }

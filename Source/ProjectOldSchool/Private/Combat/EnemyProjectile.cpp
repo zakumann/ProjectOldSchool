@@ -14,6 +14,8 @@ AEnemyProjectile::AEnemyProjectile()
 	CollisionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("CollisionSphere"));
 	CollisionSphere->InitSphereRadius(16.f);
 	CollisionSphere->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+	// 히트스캔, 상호작용, AI 시야 트레이스를 가로막지 않음
+	CollisionSphere->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
 	RootComponent = CollisionSphere;
 
 	MeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComp"));

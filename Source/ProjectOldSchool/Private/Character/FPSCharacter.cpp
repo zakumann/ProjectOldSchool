@@ -19,7 +19,8 @@
 AFPSCharacter::AFPSCharacter()
 {
  	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false; // 앉기 카메라 보간 중에만 Tick
 
     // 1. 1인칭 카메라 생성 및 캡슐에 부착
     FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
@@ -27,12 +28,23 @@ AFPSCharacter::AFPSCharacter()
     FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, 64.f)); // 눈높이 설정
     FirstPersonCamera->bUsePawnControlRotation = true; // 마우스 상하 회전에 따라 카메라 회전
 
+    // 1인칭 전용 FOV 및 스케일 활성화 (클리핑 원천 차단 핵심)
+    FirstPersonCamera->bEnableFirstPersonFieldOfView = true;
+    FirstPersonCamera->FirstPersonFieldOfView = 70.0f; // 무기 왜곡 방지용 FOV (취향에 따라 60~80 조절)
+    FirstPersonCamera->bEnableFirstPersonScale = true;
+    FirstPersonCamera->FirstPersonScale = 0.45f; // 총신 길이와 Near Clip을 보며 0.4~0.5에서 조정
+
     // 2. 1인칭 팔 메시 생성 및 카메라에 부착
     FirstPersonArm = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonArm"));
     FirstPersonArm->SetupAttachment(FirstPersonCamera);
     FirstPersonArm->SetCastShadow(false); // 1인칭 팔 그림자 비활성화
     FirstPersonArm->bOnlyOwnerSee = true; // 멀티플레이 확장 시 본인에게만 보이도록 설정
     FirstPersonArm->SetRelativeLocation(FVector(0.f, 0.f, -150.f)); // 에디터 뷰포트에서 세부 위치 조정
+
+    FirstPersonArm->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FirstPersonArm->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FirstPersonArm->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+    FirstPersonArm->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
     // 기본 3인칭 Mesh는 1인칭 시야 방해 방지를 위해 숨김 처리
     GetMesh()->SetOwnerNoSee(true);
@@ -112,7 +124,7 @@ void AFPSCharacter::BeginPlay()
             NewWeapon->InitializeWeapon(WeaponData, this, FirstPersonArm);
             NewWeapon->AttachToComponent(
                 FirstPersonArm,
-                FAttachmentTransformRules::SnapToTargetNotIncludingScale,
+                FAttachmentTransformRules::SnapToTargetIncludingScale,
                 WeaponData->AttachSocketName
             );
             NewWeapon->SetActorHiddenInGame(true);
@@ -168,7 +180,7 @@ void AFPSCharacter::InitializeAmmoFromDataTable()
 void AFPSCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-
+    UpdateCrouchCamera(DeltaTime);
 }
 
 // Called to bind functionality to input
@@ -336,14 +348,7 @@ void AFPSCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeight
 
         TargetCameraZ = DefaultCameraZ - ScaledHalfHeightAdjust;
 
-		// 카메라 위치를 부드럽게 보간하기 위해 타이머 시작
-        GetWorldTimerManager().SetTimer(
-            CrouchTimerHandle,
-            this,
-            &AFPSCharacter::UpdateCrouchCamera,
-            CrouchTimerInterval,
-            true
-        );
+		SetActorTickEnabled(true); // 프레임마다 부드럽게 보간
     }
 }
 void AFPSCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
@@ -358,39 +363,27 @@ void AFPSCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAd
 
         TargetCameraZ = DefaultCameraZ;
 
-        // 카메라 위치를 부드럽게 보간하기 위해 타이머 시작
-        GetWorldTimerManager().SetTimer(
-            CrouchTimerHandle,
-            this,
-            &AFPSCharacter::UpdateCrouchCamera,
-            CrouchTimerInterval,
-            true
-        );
+        SetActorTickEnabled(true); // 프레임마다 부드럽게 보간
     }
 }
 
-void AFPSCharacter::UpdateCrouchCamera()
+void AFPSCharacter::UpdateCrouchCamera(float DeltaTime)
 {
     if (!FirstPersonCamera)
     {
-        GetWorldTimerManager().ClearTimer(CrouchTimerHandle);
+        SetActorTickEnabled(false);
         return;
     }
 
     FVector CurrentLocation = FirstPersonCamera->GetRelativeLocation();
+    CurrentLocation.Z = FMath::FInterpTo(CurrentLocation.Z, TargetCameraZ, DeltaTime, CrouchInterpSpeed);
 
     // 목표 높이에 거의 도달했는지 확인
     if (FMath::IsNearlyEqual(CurrentLocation.Z, TargetCameraZ, 0.1f))
     {
-        // 정확한 목표 위치로 스냅 후 타이머 정지 (성능 최적화)
         CurrentLocation.Z = TargetCameraZ;
-        FirstPersonCamera->SetRelativeLocation(CurrentLocation);
-        GetWorldTimerManager().ClearTimer(CrouchTimerHandle);
-        return;
+        SetActorTickEnabled(false);
     }
-
-    // DeltaTime 대신 고정 간격(CrouchTimerInterval)을 사용해 보간
-    CurrentLocation.Z = FMath::FInterpTo(CurrentLocation.Z, TargetCameraZ, CrouchTimerInterval, CrouchInterpSpeed);
     FirstPersonCamera->SetRelativeLocation(CurrentLocation);
 }
 
@@ -727,14 +720,15 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
 		OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
 	}
 
-    CurrentHealth = FMath::Clamp(CurrentHealth - ActualDamage, 0.f, MaxHealth);
+    // 아머 흡수분을 뺀 피해를 적용하고, 오버힐 상태는 유지
+    CurrentHealth = FMath::Clamp(CurrentHealth - HealthDamage, 0.f, OverhealMaxHealth);
 
     // 2. 체력 UI 갱신 알림
     OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
 
-    // 3. 자폭(유탄/로켓 근접 폭발)이 아닌 외부 공격일 때만 피격 방향 각도 계산 (공격자 액터가 있을 경우)
+    // 3. 자폭을 포함한 피격 방향 각도 계산 (공격자 액터가 있을 경우)
     AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
-	if (Attacker)
+	if (Attacker && Attacker != this)
 	{
 		FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 		FVector Forward = GetActorForwardVector().GetSafeNormal2D();
@@ -749,11 +743,32 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
         // 플레이어 사망 처리 (입력 비활성화 등)
         if (APlayerController* PC = Cast<APlayerController>(Controller))
         {
-            DisableInput(PC);
+            Die();
         }
     }
-
     return ActualDamage;
+}
+
+
+void AFPSCharacter::Die()
+{
+     if (bIsDead) return;
+    bIsDead = true;
+
+    if (APlayerController* PC = Cast<APlayerController>(Controller))
+    {
+        DisableInput(PC);
+    }
+
+    // 사망 후에도 돌아가던 타이머 정리
+    GetWorldTimerManager().ClearTimer(InteractFocusTimerHandle);
+    GetWorldTimerManager().ClearTimer(WeaponSwapTimerHandle);
+    bIsSwappingWeapon = false;
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->CancelReload();
+    }
+    OnInteractTargetChanged.Broadcast(false, FText::GetEmpty());
 }
 
 bool AFPSCharacter::Heal(float Amount, bool bCanOverheal)

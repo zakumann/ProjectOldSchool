@@ -29,7 +29,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AI")
 	void SetAlertTarget(AActor* NewTarget);
 
-
+	bool IsValidTarget(const AActor* Target) const;
+	void UpdateCombatFlags(AActor* Target); // 공격 가능 여부 판정 (단일 출처)
+	void ClearTarget();
+	
 protected:
 	virtual void OnPossess(APawn* InPawn) override;
 
