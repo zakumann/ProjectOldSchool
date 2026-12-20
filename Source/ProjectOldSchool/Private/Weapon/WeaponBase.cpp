@@ -34,10 +34,12 @@ AWeaponBase::AWeaponBase()
 	MeshComp->SetCastShadow(false); // 1인칭 그림자 제거
 
     // [추가] 총기 메시에도 1인칭 렌더링 및 소유자 전용 가시성 적용
-    MeshComp->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    MeshComp->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
     MeshComp->bOnlyOwnerSee = true;
     MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     MeshComp->bUseAttachParentBound = true;
+    MeshComp->SetReceivesDecals(false);
+    MeshComp->SetBoundsScale(10.0f);
 	RootComponent = MeshComp;
 }
 
@@ -50,6 +52,7 @@ void AWeaponBase::InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn,
     if (WeaponData)
     {
         MeshComp->SetSkeletalMesh(WeaponData->WeaponMesh);
+        MeshComp->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
         bIsUnlocked = WeaponData->bUnlockedByDefault; // 데이터 에셋 설정에 따라 초기 해금 결정
 
         if (OwnerArmMesh && MeshComp)
@@ -612,7 +615,7 @@ void AWeaponBase::FireProjectile()
 
     // 총구가 벽 너머이거나 목표보다 앞서면 눈 위치에서 발사
     FHitResult BlockHit;
-    const bool bBlocked = GetWorld()->LineTraceSingleByChannel(BlockHit, EyeLocation, MuzzleLocation, ECC_Visibility, QueryParams);
+    const bool bBlocked = GetWorld()->SweepSingleByChannel(BlockHit, EyeLocation, MuzzleLocation, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(12.f), QueryParams);
     if (bBlocked || FVector::DotProduct(TargetPoint - MuzzleLocation, EyeRotation.Vector()) <= 0.f)
     {
         MuzzleLocation = EyeLocation;

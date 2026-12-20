@@ -30,16 +30,19 @@ AFPSCharacter::AFPSCharacter()
 
     // 1인칭 전용 FOV 및 스케일 활성화 (클리핑 원천 차단 핵심)
     FirstPersonCamera->bEnableFirstPersonFieldOfView = true;
-    FirstPersonCamera->FirstPersonFieldOfView = 70.0f; // 무기 왜곡 방지용 FOV (취향에 따라 60~80 조절)
+    FirstPersonCamera->FirstPersonFieldOfView = 90.0f; // 무기 왜곡 방지용 FOV (취향에 따라 60~80 조절)
     FirstPersonCamera->bEnableFirstPersonScale = true;
-    FirstPersonCamera->FirstPersonScale = 0.45f; // 총신 길이와 Near Clip을 보며 0.4~0.5에서 조정
+    FirstPersonCamera->FirstPersonScale = 1.0f; // 총신 길이와 Near Clip을 보며 0.4~0.5에서 조정
 
     // 2. 1인칭 팔 메시 생성 및 카메라에 부착
     FirstPersonArm = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonArm"));
     FirstPersonArm->SetupAttachment(FirstPersonCamera);
     FirstPersonArm->SetCastShadow(false); // 1인칭 팔 그림자 비활성화
     FirstPersonArm->bOnlyOwnerSee = true; // 멀티플레이 확장 시 본인에게만 보이도록 설정
-    FirstPersonArm->SetRelativeLocation(FVector(0.f, 0.f, -150.f)); // 에디터 뷰포트에서 세부 위치 조정
+    FirstPersonArm->SetRelativeLocation(FVector::ZeroVector);// 에디터 뷰포트에서 세부 위치 조정
+
+    FirstPersonArm->SetRelativeScale3D(FVector(0.35f));
+    FirstPersonArm->SetBoundsScale(10.0f);
 
     FirstPersonArm->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
     FirstPersonArm->SetCollisionEnabled(ECollisionEnabled::NoCollision);
