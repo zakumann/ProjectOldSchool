@@ -59,6 +59,9 @@ AFPSCharacter::AFPSCharacter()
     GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
     GetCharacterMovement()->MaxWalkSpeedCrouched = CrouchSpeed;
     GetCharacterMovement()->AirControl = 0.8f; // 부머 슈터 스타일 공중 제어력
+
+    // 적의 Raycast(ECC_Visibility) 사격 판정을 받을 수 있도록 캡슐 응답 활성화
+    GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 }
 
 // Called when the game starts or when spawned

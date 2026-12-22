@@ -19,6 +19,14 @@ enum class EEnemyCombatType : uint8
 	Hybrid      UMETA(DisplayName = "근거리 + 원거리 복합")
 };
 
+// 원거리 공격 투사 방식 열거형
+UENUM(BlueprintType)
+enum class EEnemyRangedAttackMode : uint8
+{
+	Projectile  UMETA(DisplayName = "투사체 발사 (Projectile)"),
+	Raycast     UMETA(DisplayName = "히트스캔 사격 (Raycast)")
+};
+
 UCLASS()
 class PROJECTOLDSCHOOL_API AEnemyBase : public ACharacter
 {
@@ -36,10 +44,10 @@ public:
 	float GetMeleeRange() const { return MeleeAttackRange; }
 	float GetRangedRange() const { return RangedAttackRange; }
 	bool IsDead() const { return bIsDead; }
+
 	//UEnemyAnimInstance에서 접근용
 	UAnimSequence* GetIdleAnim() const { return IdleAnim; }
 	UAnimSequence* GetMoveAnim() const { return MoveAnim; }
-
 
 	// Behavior Tree Task에서 호출할 공격 함수
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
@@ -76,17 +84,29 @@ protected:
 	TObjectPtr<UAnimMontage> MeleeAttackMontage;
 
     // --- 원거리 스탯 ---
+	// [추가] 투사체 vs 레이캐스트 선택
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
+	EEnemyRangedAttackMode RangedAttackMode = EEnemyRangedAttackMode::Projectile;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	float RangedAttackRange = 1500.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	float RangedDamage = 15.f;
 
+	// 투사체 모드일 때만 에디터에서 활성화
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	float ProjectileSpeed = 1200.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	TSubclassOf<AEnemyProjectile> ProjectileClass;
+
+	// [추가] 레이캐스트 모드 전용 설정 (탄퍼짐 각도 및 최대 사거리)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee && RangedAttackMode == EEnemyRangedAttackMode::Raycast", ClampMin = "0.0", ClampMax = "45.0"))
+	float RaycastSpreadAngle = 3.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee && RangedAttackMode == EEnemyRangedAttackMode::Raycast"))
+	float RaycastTraceDistance = 3000.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Combat|Ranged", meta = (EditCondition = "CombatType != EEnemyCombatType::Melee"))
 	FName MuzzleSocketName = FName("MuzzleSocket");
@@ -134,7 +154,8 @@ protected:
 
     float BeginAttack(UAnimMontage* Montage, bool bRanged);
     void DealMeleeDamage();
-    void SpawnRangedProjectile();
+    void SpawnRangedProjectile(); // Projectile Attack
+	void FireRaycastAttack(); // Raycast Attack
 
     bool bAttackPending = false;
     bool bPendingRanged = false;

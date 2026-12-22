@@ -181,7 +181,6 @@ void AEnemyBase::SpawnRangedProjectile()
 	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
 	if (!PlayerPawn) return;
 
-
 	// 소켓이 있으면 소켓 위치에서, 없으면 가슴 높이 전방에서 발사
 	FVector SpawnLoc = GetActorLocation() + (GetActorForwardVector() * 60.f) + FVector(0.f, 0.f, 40.f);
 	if (GetMesh() && GetMesh()->DoesSocketExist(MuzzleSocketName))
@@ -203,6 +202,63 @@ void AEnemyBase::SpawnRangedProjectile()
 		Proj->InitProjectile(RangedDamage, ProjectileSpeed);
 	}
 }
+
+void AEnemyBase::FireRaycastAttack()
+{
+	if (bIsDead) return;
+
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+	if (!PlayerPawn) return;
+
+	// 1. 발사 원점 (MuzzleSocket 우선, 없으면 가슴 높이 전방)
+	FVector StartLoc = GetActorLocation() + (GetActorForwardVector() * 60.f) + FVector(0.f, 0.f, 40.f);
+	if (GetMesh() && GetMesh()->DoesSocketExist(MuzzleSocketName))
+	{
+		StartLoc = GetMesh()->GetSocketLocation(MuzzleSocketName);
+	}
+
+	// 2. 플레이어 중심부 방향 계산 후 탄퍼짐(Spread) 적용
+	const FVector TargetLoc = PlayerPawn->GetActorLocation();
+	const FVector BaseDir = (TargetLoc - StartLoc).GetSafeNormal();
+	const float SpreadRad = FMath::DegreesToRadians(RaycastSpreadAngle);
+	const FVector ShootDir = FMath::VRandCone(BaseDir, SpreadRad);
+
+	const FVector EndLoc = StartLoc + (ShootDir * RaycastTraceDistance);
+
+	// 3. 라인트레이스 실행 (자기 자신 무시, 벽/엄폐물 차폐 판정을 위해 ECC_Visibility 사용)
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(this);
+
+	FHitResult HitResult;
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(
+		HitResult,
+		StartLoc,
+		EndLoc,
+		ECC_Visibility,
+		Params
+	);
+
+#if WITH_EDITOR
+	// [디버그] 적 사격 궤적 확인용 (정상 작동 확인 후 제거 가능)
+	DrawDebugLine(GetWorld(), StartLoc, bHit ? HitResult.ImpactPoint : EndLoc, bHit ? FColor::Red : FColor::Yellow, false, 1.5f, 0, 1.5f);
+#endif
+
+	// 4. 명중 시 데미지 적용 (엄폐물 뒤에 숨은 경우 HitResult.GetActor()가 벽이 되므로 자동 방어됨)
+	if (bHit && HitResult.GetActor() == PlayerPawn)
+	{
+		UGameplayStatics::ApplyPointDamage(
+			PlayerPawn,
+			RangedDamage,
+			ShootDir,
+			HitResult,
+			GetController(),
+			this,
+			UDamageType::StaticClass()
+		);
+	}
+}
+
+
 
 float AEnemyBase::PerformMeleeAttack()
 {
@@ -253,7 +309,14 @@ void AEnemyBase::ExecuteAttackHit()
 
     if (bPendingRanged)
     {
-        SpawnRangedProjectile();
+		if (RangedAttackMode == EEnemyRangedAttackMode::Raycast)
+		{
+			FireRaycastAttack();
+		}
+		else
+		{
+			SpawnRangedProjectile();
+		}
     }
     else
     {
