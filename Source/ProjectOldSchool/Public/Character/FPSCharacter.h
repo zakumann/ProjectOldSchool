@@ -29,18 +29,18 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnKeyInventoryChangedSignature, EK
 UCLASS()
 class PROJECTOLDSCHOOL_API AFPSCharacter : public ACharacter, public IKeyHolderInterface
 {
-	GENERATED_BODY()
+    GENERATED_BODY()
 
 public:
-	// Sets default values for this character's properties
-	AFPSCharacter();
+    // Sets default values for this character's properties
+    AFPSCharacter();
 
 protected:
-	// Called when the game starts or when spawned
-	virtual void BeginPlay() override;
+    // Called when the game starts or when spawned
+    virtual void BeginPlay() override;
 
-	// Called to bind functionality to input
-	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+    // Called to bind functionality to input
+    virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
     virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
     virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -118,6 +118,14 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Crouch")
     float CrouchInterpSpeed = 12.0f;
 
+    // 1인칭 팔 축소 비율 (FirstPerson Rendering 대신 사용하는 클리핑 완화책)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|FirstPerson", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+    float FirstPersonArmScale = 0.35f;
+
+    // 팔 메시 바운드 확장 (컬링 방지). 필요한 최소값으로 유지
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|FirstPerson", meta = (ClampMin = "1.0"))
+    float FirstPersonArmBoundsScale = 3.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Speed")
     float WalkSpeed = 600.0f;
 
@@ -158,23 +166,23 @@ protected:
     float MaxHealth = 100.f;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
-	float OverhealMaxHealth = 200.f; // 메가헬스 등 초과 회복 상한선
+    float OverhealMaxHealth = 200.f; // 메가헬스 등 초과 회복 상한선
 
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
     float CurrentHealth;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
-	float MaxArmor = 100.f;
+    float MaxArmor = 100.f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
-	float OverchargeMaxArmor = 200.f; // 메가아머 등 초과 충전 상한선
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats")
+    float OverchargeMaxArmor = 200.f; // 메가아머 등 초과 충전 상한선
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
-	float CurrentArmor = 0.f;
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Stats")
+    float CurrentArmor = 0.f;
 
     // 아머가 흡수할 데미지 비율 (0.5 = 50%는 아머가 흡수, 50%는 체력 차감)
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float ArmorAbsorptionRatio = 0.5f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float ArmorAbsorptionRatio = 0.5f;
 
     FTimerHandle WeaponSwapTimerHandle;
     int32 PendingWeaponSlotIndex = INDEX_NONE;
@@ -217,9 +225,9 @@ protected:
     void Die();
 
     bool bIsDead = false;
-public:	
-	// Called every frame
-	virtual void Tick(float DeltaTime) override;
+public:
+    // Called every frame
+    virtual void Tick(float DeltaTime) override;
 
     virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 
@@ -261,7 +269,7 @@ public:
     FOnHealthChangedSignature OnHealthChanged;
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
-	FOnArmorChangedSignature OnArmorChanged;
+    FOnArmorChangedSignature OnArmorChanged;
 
     UPROPERTY(BlueprintAssignable, Category = "Events")
     FOnDamageTakenDirectionSignature OnDamageTakenDirection;
@@ -279,16 +287,16 @@ public:
     float GetMaxHealth() const { return MaxHealth; }
 
     UFUNCTION(BlueprintCallable, Category = "Stats")
-	bool Heal(float Amount, bool bCanOverheal = false);
+    bool Heal(float Amount, bool bCanOverheal = false);
 
-	UFUNCTION(BlueprintCallable, Category = "Stats")
-	bool AddArmor(float Amount, bool bCanOvercharge = false);
+    UFUNCTION(BlueprintCallable, Category = "Stats")
+    bool AddArmor(float Amount, bool bCanOvercharge = false);
 
-	UFUNCTION(BlueprintPure, Category = "Stats")
-	float GetCurrentArmor() const { return CurrentArmor; }
+    UFUNCTION(BlueprintPure, Category = "Stats")
+    float GetCurrentArmor() const { return CurrentArmor; }
 
-	UFUNCTION(BlueprintPure, Category = "Stats")
-	float GetMaxArmor() const { return MaxArmor; }
+    UFUNCTION(BlueprintPure, Category = "Stats")
+    float GetMaxArmor() const { return MaxArmor; }
 
     // 필드에서 무기를 습득했을 때 호출 (이미 보유 중이면 탄약만 추가)
     UFUNCTION(BlueprintCallable, Category = "Weapons")
@@ -311,8 +319,7 @@ private:
     float DefaultCameraZ = 0.0f;
     float TargetCameraZ = 0.0f;
 
-	// CrouchTimerInterval
-    const float CrouchTimerInterval = 0.016f;
+
 
     // Is Sprinting
     bool bIsSprinting = false;

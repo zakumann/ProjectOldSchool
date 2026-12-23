@@ -18,8 +18,8 @@
 // Sets default values
 AFPSCharacter::AFPSCharacter()
 {
- 	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = true;
+    // Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
+    PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false; // 앉기 카메라 보간 중에만 Tick
 
     // 1. 1인칭 카메라 생성 및 캡슐에 부착
@@ -28,11 +28,10 @@ AFPSCharacter::AFPSCharacter()
     FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, 64.f)); // 눈높이 설정
     FirstPersonCamera->bUsePawnControlRotation = true; // 마우스 상하 회전에 따라 카메라 회전
 
-    // 1인칭 전용 FOV 및 스케일 활성화 (클리핑 원천 차단 핵심)
-    FirstPersonCamera->bEnableFirstPersonFieldOfView = true;
-    FirstPersonCamera->FirstPersonFieldOfView = 90.0f; // 무기 왜곡 방지용 FOV (취향에 따라 60~80 조절)
-    FirstPersonCamera->bEnableFirstPersonScale = true;
-    FirstPersonCamera->FirstPersonScale = 1.0f; // 총신 길이와 Near Clip을 보며 0.4~0.5에서 조정
+    // FirstPerson Rendering(FP FOV/Scale)은 사용하지 않음.
+    // 클리핑은 팔 메시 스케일 축소(FirstPersonArmScale)로 완화한다.
+    FirstPersonCamera->bEnableFirstPersonFieldOfView = false;
+    FirstPersonCamera->bEnableFirstPersonScale = false;
 
     // 2. 1인칭 팔 메시 생성 및 카메라에 부착
     FirstPersonArm = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonArm"));
@@ -41,10 +40,9 @@ AFPSCharacter::AFPSCharacter()
     FirstPersonArm->bOnlyOwnerSee = true; // 멀티플레이 확장 시 본인에게만 보이도록 설정
     FirstPersonArm->SetRelativeLocation(FVector::ZeroVector);// 에디터 뷰포트에서 세부 위치 조정
 
-    FirstPersonArm->SetRelativeScale3D(FVector(0.35f));
-    FirstPersonArm->SetBoundsScale(10.0f);
-
-    FirstPersonArm->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FirstPersonArm->SetRelativeScale3D(FVector(FirstPersonArmScale));
+    FirstPersonArm->SetBoundsScale(FirstPersonArmBoundsScale);
+    FirstPersonArm->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::None);
     FirstPersonArm->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     FirstPersonArm->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
     FirstPersonArm->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -54,6 +52,7 @@ AFPSCharacter::AFPSCharacter()
 
     GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
     GetCharacterMovement()->SetCrouchedHalfHeight(40.0f);
+    CrouchedEyeHeight = 24.0f;
 
     // 기본 이동 속도 및 앉았을 때의 이동 속도 초기화
     GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
@@ -67,7 +66,7 @@ AFPSCharacter::AFPSCharacter()
 // Called when the game starts or when spawned
 void AFPSCharacter::BeginPlay()
 {
-	Super::BeginPlay();
+    Super::BeginPlay();
     CurrentHealth = MaxHealth;
     CurrentArmor = 0.f; // 시작 시 아머 0 (필요 시 조정)
 
@@ -185,14 +184,14 @@ void AFPSCharacter::InitializeAmmoFromDataTable()
 // Called every frame
 void AFPSCharacter::Tick(float DeltaTime)
 {
-	Super::Tick(DeltaTime);
+    Super::Tick(DeltaTime);
     UpdateCrouchCamera(DeltaTime);
 }
 
 // Called to bind functionality to input
 void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
-	Super::SetupPlayerInputComponent(PlayerInputComponent);
+    Super::SetupPlayerInputComponent(PlayerInputComponent);
 
     if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
     {
@@ -255,10 +254,10 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
         if (Slot7Action)
             EnhancedInputComponent->BindAction(Slot7Action, ETriggerEvent::Started, this, &AFPSCharacter::EquipSlot7);
 
-        if (NextWeaponAction) 
+        if (NextWeaponAction)
             EnhancedInputComponent->BindAction(NextWeaponAction, ETriggerEvent::Started, this, &AFPSCharacter::EquipNextWeapon);
 
-        if (PrevWeaponAction) 
+        if (PrevWeaponAction)
             EnhancedInputComponent->BindAction(PrevWeaponAction, ETriggerEvent::Started, this, &AFPSCharacter::EquipPrevWeapon);
     }
 }
@@ -352,9 +351,9 @@ void AFPSCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeight
         CurrentLocation.Z += ScaledHalfHeightAdjust;
         FirstPersonCamera->SetRelativeLocation(CurrentLocation);
 
-        TargetCameraZ = DefaultCameraZ - ScaledHalfHeightAdjust;
+        TargetCameraZ = CrouchedEyeHeight;
 
-		SetActorTickEnabled(true); // 프레임마다 부드럽게 보간
+        SetActorTickEnabled(true); // 프레임마다 부드럽게 보간
     }
 }
 void AFPSCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
@@ -576,8 +575,8 @@ void AFPSCharacter::EquipWeapon(int32 SlotIndex)
     }
     else
     {
-		// 2. 현재 무기가 없으면 바로 장착
-		FinishWeaponSwap();
+        // 2. 현재 무기가 없으면 바로 장착
+        FinishWeaponSwap();
     }
 }
 
@@ -712,19 +711,19 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
     if (CurrentHealth <= 0.f || DamageAmount <= 0.f) return 0.f;
 
     const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
-    
+
     // 1. 아머 피해 분산 계산
-	float HealthDamage = ActualDamage;
-	if (CurrentArmor > 0.f && ArmorAbsorptionRatio > 0.f)
-	{
-		const float DesiredAbsorb = ActualDamage * ArmorAbsorptionRatio;
-		const float ActualAbsorb = FMath::Min(CurrentArmor, DesiredAbsorb);
+    float HealthDamage = ActualDamage;
+    if (CurrentArmor > 0.f && ArmorAbsorptionRatio > 0.f)
+    {
+        const float DesiredAbsorb = ActualDamage * ArmorAbsorptionRatio;
+        const float ActualAbsorb = FMath::Min(CurrentArmor, DesiredAbsorb);
 
-		CurrentArmor = FMath::Clamp(CurrentArmor - ActualAbsorb, 0.f, OverchargeMaxArmor);
-		HealthDamage = ActualDamage - ActualAbsorb;
+        CurrentArmor = FMath::Clamp(CurrentArmor - ActualAbsorb, 0.f, OverchargeMaxArmor);
+        HealthDamage = ActualDamage - ActualAbsorb;
 
-		OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
-	}
+        OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
+    }
 
     // 아머 흡수분을 뺀 피해를 적용하고, 오버힐 상태는 유지
     CurrentHealth = FMath::Clamp(CurrentHealth - HealthDamage, 0.f, OverhealMaxHealth);
@@ -732,25 +731,21 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
     // 2. 체력 UI 갱신 알림
     OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
 
-    // 3. 자폭을 포함한 피격 방향 각도 계산 (공격자 액터가 있을 경우)
+    // 3. 자폭(Attacker == this)을 제외한 외부 공격일 때만 피격 방향 각도 계산
     AActor* Attacker = EventInstigator ? EventInstigator->GetPawn() : DamageCauser;
-	if (Attacker && Attacker != this)
-	{
-		FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
-		FVector Forward = GetActorForwardVector().GetSafeNormal2D();
-		FVector Right = GetActorRightVector().GetSafeNormal2D();
+    if (Attacker && Attacker != this)
+    {
+        FVector ToAttacker = (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+        FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+        FVector Right = GetActorRightVector().GetSafeNormal2D();
 
-		const float AngleRad = FMath::Atan2(FVector::DotProduct(Right, ToAttacker), FVector::DotProduct(Forward, ToAttacker));
-		OnDamageTakenDirection.Broadcast(FMath::RadiansToDegrees(AngleRad));
-	}
+        const float AngleRad = FMath::Atan2(FVector::DotProduct(Right, ToAttacker), FVector::DotProduct(Forward, ToAttacker));
+        OnDamageTakenDirection.Broadcast(FMath::RadiansToDegrees(AngleRad));
+    }
 
     if (CurrentHealth <= 0.f)
     {
-        // 플레이어 사망 처리 (입력 비활성화 등)
-        if (APlayerController* PC = Cast<APlayerController>(Controller))
-        {
-            Die();
-        }
+        Die();
     }
     return ActualDamage;
 }
@@ -758,7 +753,7 @@ float AFPSCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEv
 
 void AFPSCharacter::Die()
 {
-     if (bIsDead) return;
+    if (bIsDead) return;
     bIsDead = true;
 
     if (APlayerController* PC = Cast<APlayerController>(Controller))
@@ -779,24 +774,24 @@ void AFPSCharacter::Die()
 
 bool AFPSCharacter::Heal(float Amount, bool bCanOverheal)
 {
-	if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
+    if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
 
-	const float Limit = bCanOverheal ? OverhealMaxHealth : MaxHealth;
-	if (CurrentHealth >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
+    const float Limit = bCanOverheal ? OverhealMaxHealth : MaxHealth;
+    if (CurrentHealth >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
 
-	CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, Limit);
-	OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
-	return true;
+    CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, Limit);
+    OnHealthChanged.Broadcast(CurrentHealth, MaxHealth);
+    return true;
 }
 
 bool AFPSCharacter::AddArmor(float Amount, bool bCanOvercharge)
 {
-	if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
+    if (CurrentHealth <= 0.f || Amount <= 0.f) return false;
 
-	const float Limit = bCanOvercharge ? OverchargeMaxArmor : MaxArmor;
-	if (CurrentArmor >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
+    const float Limit = bCanOvercharge ? OverchargeMaxArmor : MaxArmor;
+    if (CurrentArmor >= Limit) return false; // 이미 상한선 이상이면 먹지 않음
 
-	CurrentArmor = FMath::Clamp(CurrentArmor + Amount, 0.f, Limit);
-	OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
-	return true;
+    CurrentArmor = FMath::Clamp(CurrentArmor + Amount, 0.f, Limit);
+    OnArmorChanged.Broadcast(CurrentArmor, MaxArmor);
+    return true;
 }

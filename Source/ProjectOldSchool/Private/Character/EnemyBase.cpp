@@ -13,17 +13,22 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotify_EnemyAttack.h"
 #include "Perception/AISense_Hearing.h"
+#include "DrawDebugHelpers.h"
+#include "EngineUtils.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 
 // Sets default values
 AEnemyBase::AEnemyBase()
 {
- 	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
+	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = false;
 
-    // 스폰(AEnemySpawner)되자마자 AIController가 즉시 빙의하도록 설정 (매우 중요!)
+	// 스폰(AEnemySpawner)되자마자 AIController가 즉시 빙의하도록 설정 (매우 중요!)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
-    // 이동 방향으로 부드럽게 회전
+	// 이동 방향으로 부드럽게 회전
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bOrientRotationToMovement = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 540.f, 0.f);
@@ -91,57 +96,57 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 }
 void AEnemyBase::HandleHitReact()
 {
-    // 피격 애니메이션 재생 (산탄총처럼 여러 발이 동시에 맞을 때 경직이 겹치는 걸 방지하려면 조건 추가 가능)
-    if (HitReactMontage && GetMesh())
-    {
-        if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
-        {
-            AnimInst->Montage_Play(HitReactMontage);
-        }
-    }
+	// 피격 애니메이션 재생 (산탄총처럼 여러 발이 동시에 맞을 때 경직이 겹치는 걸 방지하려면 조건 추가 가능)
+	if (HitReactMontage && GetMesh())
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(HitReactMontage);
+		}
+	}
 }
 void AEnemyBase::Die()
 {
-    if (bIsDead) return;
-    bIsDead = true;
+	if (bIsDead) return;
+	bIsDead = true;
 
-    // 1. 이동 중지 및 AI 컨트롤러 분리
-    GetCharacterMovement()->StopMovementImmediately();
-    GetCharacterMovement()->DisableMovement();
-    DetachFromControllerPendingDestroy();
+	// 1. 이동 중지 및 AI 컨트롤러 분리
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	DetachFromControllerPendingDestroy();
 
-    // 2. 사망 후 플레이어나 총알이 시체에 걸리지 않도록 충돌 비활성화
-    GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// 2. 사망 후 플레이어나 총알이 시체에 걸리지 않도록 충돌 비활성화
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-    // 3. 사망 애니메이션 재생 (없으면 래그돌 물리 전환)
-    if (DeathMontage && GetMesh())
-    {
-        if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
-        {
-            AnimInst->Montage_Play(DeathMontage);
+	// 3. 사망 애니메이션 재생 (없으면 래그돌 물리 전환)
+	if (DeathMontage && GetMesh())
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(DeathMontage);
 
-            // 몽타주가 끝나도 다시 일어서지 않도록 마지막 포즈 유지
-            if (FAnimMontageInstance* Instance = AnimInst->GetActiveInstanceForMontage(DeathMontage))
-            {
-                Instance->bEnableAutoBlendOut = false;
-            }
-        }
-    }
-    else if (GetMesh())
-    {
-        // 사망 몽타주가 비어있다면 즉석에서 래그돌로 쓰러지게 처리 (올드스쿨/로우폴리곤에 유용)
-        GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
-        GetMesh()->SetSimulatePhysics(true);
-    }
+			// 몽타주가 끝나도 다시 일어서지 않도록 마지막 포즈 유지
+			if (FAnimMontageInstance* Instance = AnimInst->GetActiveInstanceForMontage(DeathMontage))
+			{
+				Instance->bEnableAutoBlendOut = false;
+			}
+		}
+	}
+	else if (GetMesh())
+	{
+		// 사망 몽타주가 비어있다면 즉석에서 래그돌로 쓰러지게 처리 (올드스쿨/로우폴리곤에 유용)
+		GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
+		GetMesh()->SetSimulatePhysics(true);
+	}
 
-    // 4. 일정 시간 뒤 액터 제거
-    SetLifeSpan(DestroyDelay);
+	// 4. 일정 시간 뒤 액터 제거
+	SetLifeSpan(DestroyDelay);
 }
 
 void AEnemyBase::DealMeleeDamage()
 {
-    if (bIsDead) return;
+	if (bIsDead) return;
 
 
 	// 전방 근접 구체 판정 (Sweep)
@@ -176,7 +181,7 @@ void AEnemyBase::DealMeleeDamage()
 
 void AEnemyBase::SpawnRangedProjectile()
 {
-    if (bIsDead || !ProjectileClass) return;
+	if (bIsDead || !ProjectileClass) return;
 
 	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
 	if (!PlayerPawn) return;
@@ -217,38 +222,57 @@ void AEnemyBase::FireRaycastAttack()
 		StartLoc = GetMesh()->GetSocketLocation(MuzzleSocketName);
 	}
 
-	// 2. 플레이어 중심부 방향 계산 후 탄퍼짐(Spread) 적용
 	const FVector TargetLoc = PlayerPawn->GetActorLocation();
 	const FVector BaseDir = (TargetLoc - StartLoc).GetSafeNormal();
-	const float SpreadRad = FMath::DegreesToRadians(RaycastSpreadAngle);
-	const FVector ShootDir = FMath::VRandCone(BaseDir, SpreadRad);
 
-	const FVector EndLoc = StartLoc + (ShootDir * RaycastTraceDistance);
+	// 2. 플레이어가 몸 뒤쪽에 있으면 발사하지 않음 (자기 몸을 관통해 쏘는 것 방지)
+	const float MinDot = FMath::Cos(FMath::DegreesToRadians(RaycastMaxFireAngle));
+	if (FVector::DotProduct(GetActorForwardVector(), BaseDir.GetSafeNormal2D()) < MinDot) return;
 
-	// 3. 라인트레이스 실행 (자기 자신 무시, 벽/엄폐물 차폐 판정을 위해 ECC_Visibility 사용)
+	// 3. 탄퍼짐(반각) 적용. 목표까지 닿도록 트레이스 거리를 보장
+	const FVector ShootDir = FMath::VRandCone(BaseDir, FMath::DegreesToRadians(RaycastSpreadAngle));
+	const float TraceDistance = FMath::Max(RaycastTraceDistance, FVector::Dist(StartLoc, TargetLoc) * 1.2f);
+	const FVector EndLoc = StartLoc + (ShootDir * TraceDistance);
+
+	// 4. 라인트레이스: 자신과 다른 적(시체 포함)은 무시하고, 벽/엄폐물만 차폐로 판정
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(this);
+	for (TActorIterator<AEnemyBase> It(GetWorld()); It; ++It)
+	{
+		Params.AddIgnoredActor(*It);
+	}
 
 	FHitResult HitResult;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(
-		HitResult,
-		StartLoc,
-		EndLoc,
-		ECC_Visibility,
-		Params
-	);
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, StartLoc, EndLoc, ECC_Visibility, Params);
+	const FVector BeamEnd = bHit ? HitResult.ImpactPoint : EndLoc;
 
-#if WITH_EDITOR
-	// [디버그] 적 사격 궤적 확인용 (정상 작동 확인 후 제거 가능)
-	DrawDebugLine(GetWorld(), StartLoc, bHit ? HitResult.ImpactPoint : EndLoc, bHit ? FColor::Red : FColor::Yellow, false, 1.5f, 0, 1.5f);
+	// 5. 발사 피드백 (총구 화염, 궤적, 소리)
+	if (RaycastMuzzleVFX)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), RaycastMuzzleVFX, StartLoc, ShootDir.Rotation());
+	}
+	if (RaycastTracerVFX)
+	{
+		if (UNiagaraComponent* Tracer = UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), RaycastTracerVFX, StartLoc, ShootDir.Rotation()))
+		{
+			Tracer->SetVariableVec3(FName(TEXT("User.BeamEnd")), BeamEnd);
+		}
+	}
+	if (RaycastFireSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, RaycastFireSound, StartLoc);
+	}
+
+#if ENABLE_DRAW_DEBUG
+	DrawDebugLine(GetWorld(), StartLoc, BeamEnd, bHit ? FColor::Red : FColor::Yellow, false, 1.5f, 0, 1.5f);
 #endif
 
-	// 4. 명중 시 데미지 적용 (엄폐물 뒤에 숨은 경우 HitResult.GetActor()가 벽이 되므로 자동 방어됨)
+	// 6. 플레이어에게 명중했을 때만 피해 (다른 물체에 먼저 맞으면 차폐됨)
 	if (bHit && HitResult.GetActor() == PlayerPawn)
 	{
 		UGameplayStatics::ApplyPointDamage(
 			PlayerPawn,
-			RangedDamage,
+			RangedDamage * RaycastDamageMultiplier,
 			ShootDir,
 			HitResult,
 			GetController(),
@@ -260,55 +284,65 @@ void AEnemyBase::FireRaycastAttack()
 
 
 
+UAnimSequence* AEnemyBase::GetIdleAnim() const
+{
+	return IdleAnim;
+}
+
+UAnimSequence* AEnemyBase::GetMoveAnim() const
+{
+	return MoveAnim;
+}
+
 float AEnemyBase::PerformMeleeAttack()
 {
-    return BeginAttack(MeleeAttackMontage, false);
+	return BeginAttack(MeleeAttackMontage, false);
 }
 
 float AEnemyBase::PerformRangedAttack()
 {
-    return BeginAttack(RangedAttackMontage, true);
+	return BeginAttack(RangedAttackMontage, true);
 }
 
 float AEnemyBase::BeginAttack(UAnimMontage* Montage, bool bRanged)
 {
 	if (bIsDead) return 0.f;
 
-    bAttackPending = true;
-    bPendingRanged = bRanged;
+	bAttackPending = true;
+	bPendingRanged = bRanged;
 
-    float Duration = DefaultAttackDuration;
-    bool bHasNotify = false;
+	float Duration = DefaultAttackDuration;
+	bool bHasNotify = false;
 
-    UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-    if (AnimInst && Montage)
-    {
-        const float Length = AnimInst->Montage_Play(Montage);
-        if (Length > 0.f)
-        {
-            Duration = Length / FMath::Max(Montage->RateScale, KINDA_SMALL_NUMBER);
-            bHasNotify = Montage->Notifies.ContainsByPredicate([](const FAnimNotifyEvent& Event)
-            {
-                return Event.Notify && Event.Notify->IsA<UAnimNotify_EnemyAttack>();
-            });
-        }
-    }
+	UAnimInstance* AnimInst = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (AnimInst && Montage)
+	{
+		const float Length = AnimInst->Montage_Play(Montage);
+		if (Length > 0.f)
+		{
+			Duration = Length / FMath::Max(Montage->RateScale, KINDA_SMALL_NUMBER);
+			bHasNotify = Montage->Notifies.ContainsByPredicate([](const FAnimNotifyEvent& Event)
+				{
+					return Event.Notify && Event.Notify->IsA<UAnimNotify_EnemyAttack>();
+				});
+		}
+	}
 
-    // 몽타주 트랙에 Notify가 없으면 기존처럼 즉시 판정
-    if (!bHasNotify)
-    {
-        ExecuteAttackHit();
-    }
-    return Duration;
+	// 몽타주 트랙에 Notify가 없으면 기존처럼 즉시 판정
+	if (!bHasNotify)
+	{
+		ExecuteAttackHit();
+	}
+	return Duration;
 }
 
 void AEnemyBase::ExecuteAttackHit()
 {
-    if (bIsDead || !bAttackPending) return;
-    bAttackPending = false; // 공격 1회당 판정 1회
+	if (bIsDead || !bAttackPending) return;
+	bAttackPending = false; // 공격 1회당 판정 1회
 
-    if (bPendingRanged)
-    {
+	if (bPendingRanged)
+	{
 		if (RangedAttackMode == EEnemyRangedAttackMode::Raycast)
 		{
 			FireRaycastAttack();
@@ -317,11 +351,11 @@ void AEnemyBase::ExecuteAttackHit()
 		{
 			SpawnRangedProjectile();
 		}
-    }
-    else
-    {
-        DealMeleeDamage();
-    }
+	}
+	else
+	{
+		DealMeleeDamage();
+	}
 }
 
 // Called every frame
