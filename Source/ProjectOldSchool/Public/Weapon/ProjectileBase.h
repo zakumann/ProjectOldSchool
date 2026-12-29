@@ -80,6 +80,10 @@ protected:
 	UFUNCTION()
 	void OnProjectileHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 
+	// 모든 벽에 닿는 즉시 폭발(유탄이 아닐경우)
+	UFUNCTION()
+	void OnProjectileStop(const FHitResult& ImpactResult);
+
 	void Explode();
 	void ApplyRadialKnockback();
 };

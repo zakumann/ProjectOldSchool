@@ -21,6 +21,10 @@ AProjectileBase::AProjectileBase()
 	CollisionComp = CreateDefaultSubobject<USphereComponent>(TEXT("CollisionComp"));
 	CollisionComp->InitSphereRadius(12.f);
 	CollisionComp->SetCollisionProfileName(TEXT("Projectile")); // BlockAllDynamic 기반 커스텀 권장
+
+	// [추가] BSP(Box Brush) 및 모든 물리 오브젝트와의 Hit 이벤트 발생을 코드에서 강제 보장
+	CollisionComp->SetNotifyRigidBodyCollision(true);
+
 	RootComponent = CollisionComp;
 
 	MeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComp"));
@@ -74,6 +78,17 @@ void AProjectileBase::BeginPlay()
 
 	CollisionComp->OnComponentHit.AddDynamic(this, &AProjectileBase::OnProjectileHit);
 	ProjectileMovement->OnProjectileBounce.AddDynamic(this, &AProjectileBase::OnProjectileBounce);
+
+	// [추가] bShouldBounce가 false일 때(로켓/플라즈마) 벽에 닿아 멈추는 즉시 폭발 처리
+	ProjectileMovement->OnProjectileStop.AddDynamic(this, &AProjectileBase::OnProjectileStop);
+}
+
+void AProjectileBase::OnProjectileStop(const FHitResult& ImpactResult)
+{
+	if (!bHasExploded)
+	{
+		Explode();
+	}
 }
 
 void AProjectileBase::OnProjectileHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
