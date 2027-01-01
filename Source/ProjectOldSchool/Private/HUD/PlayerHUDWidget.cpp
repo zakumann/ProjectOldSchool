@@ -85,6 +85,14 @@ void UPlayerHUDWidget::HandleAmmoChanged(int32 CurrentMagAmmo, int32 ReserveAmmo
 		return;
 	}
 
+	// bConsumeDirectlyFromReserve 무기 장착 시 총 보유 탄약(예: 150)만 출력
+	if (BoundWeapon && BoundWeapon->GetWeaponData() && BoundWeapon->GetWeaponData()->bConsumeDirectlyFromReserve)
+	{
+		AmmoText->SetText(FText::AsNumber(ReserveAmmo));
+		return;
+	}
+
+	// 일반 탄창형 무기 출력 (예: 30 / 120)
 	const FString AmmoString = FString::Printf(TEXT("%d / %d"), CurrentMagAmmo, ReserveAmmo);
 	AmmoText->SetText(FText::FromString(AmmoString));
 }

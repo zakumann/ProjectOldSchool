@@ -18,6 +18,8 @@
 #include "NiagaraComponent.h"
 #include "Camera/CameraComponent.h"
 
+#include "Components/AudioComponent.h"
+
 namespace
 {
     const FName ReloadStartSection(TEXT("Start"));
@@ -29,7 +31,8 @@ namespace
 AWeaponBase::AWeaponBase()
 {
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = false;
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false;
 	MeshComp = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("MeshComp"));
 	MeshComp->SetCastShadow(false); // 1인칭 그림자 제거
 
@@ -63,7 +66,7 @@ void AWeaponBase::InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn,
 
         if (WeaponData->bUsesAmmo)
         {
-            CurrentMagAmmo = WeaponData->MagazineCapacity;
+            CurrentMagAmmo = WeaponData->bConsumeDirectlyFromReserve ? 0 : WeaponData->MagazineCapacity;
 
             // 기본 해금 무기라면 초기 보너스 탄약을 캐릭터 탄약 풀에 지급
             if (bIsUnlocked && WeaponData->InitialBonusReserveAmmo > 0)
@@ -103,29 +106,59 @@ void AWeaponBase::Fire()
 {
     if (!WeaponData || !OwnerPawn || bIsReloading || bIsEquipping) return;
 
+    // 빔(Beam) 무기 전용 분기
+    if (WeaponData->WeaponType == EWeaponType::Beam)
+    {
+        if (!bIsFiringBeam)
+        {
+            StartBeam();
+        }
+        return;
+    }
+
     // 연사 속도(FireRate) 체크
     const float CurrentTime = GetWorld()->GetTimeSeconds();
     if (CurrentTime - LastFireTime < WeaponData->FireRate) return;
 
-    // 탄약 사용 무기일 경우 잔탄 체크
+    // 탄약 사용 무기일 경우 잔탄 체크 : 빔 무기 일시 바로 발사
     if (WeaponData->bUsesAmmo)
     {
-        if (CurrentMagAmmo <= 0)
+        if (WeaponData->bConsumeDirectlyFromReserve)
         {
-            // 누르고 있어도 FireRate 간격으로만 반응
-            LastFireTime = CurrentTime;
-
-            // 빈 총 소리 재생 후 자동 재장전
-            if (WeaponData->EmptyDryFireSound)
+            AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn);
+            if (!Character || Character->ConsumeAmmo(WeaponData->AmmoType, 1) <= 0)
             {
-                UGameplayStatics::PlaySoundAtLocation(this, WeaponData->EmptyDryFireSound, GetActorLocation());
+                LastFireTime = CurrentTime;
+                if (WeaponData->EmptyDryFireSound)
+                {
+                    UGameplayStatics::PlaySoundAtLocation(this, WeaponData->EmptyDryFireSound, GetActorLocation());
+                }
+                return;
             }
-            StartReload();
-            return;
+            BroadcastAmmoUpdate();
         }
+        else
+        {
+            if (CurrentMagAmmo <= 0)
+            {
+                // 누르고 있어도 FireRate 간격으로만 반응
+                LastFireTime = CurrentTime;
+                if (!bPlayedEmptySoundThisPress)
+                {
+                    bPlayedEmptySoundThisPress = true;
+                    // 빈 총 소리 재생 후 자동 재장전
+                    if (WeaponData->EmptyDryFireSound)
+                    {
+                        UGameplayStatics::PlaySoundAtLocation(this, WeaponData->EmptyDryFireSound, GetActorLocation());
+                    }
+                }
+                StartReload();
+                return;
+            }
 
-        CurrentMagAmmo--;
-        BroadcastAmmoUpdate();
+            CurrentMagAmmo--;
+            BroadcastAmmoUpdate();
+        }
     }
 
     LastFireTime = CurrentTime;
@@ -155,11 +188,27 @@ void AWeaponBase::Fire()
     }
 }
 
+void AWeaponBase::StopFire()
+{
+    bPlayedEmptySoundThisPress = false; // [추가] 버튼을 떼면 잠금 해제
+
+    if (bIsFiringBeam)
+    {
+        StopBeam();
+    }
+}
+
+
 
 
 void AWeaponBase::StartReload()
 {
-    if (!WeaponData || !WeaponData->bUsesAmmo || bIsReloading || bIsEquipping) return;
+    // [수정] Beam 계열이거나 예비 탄약 직접 소모 무기는 재장전 전면 비활성화
+    if (!WeaponData || !WeaponData->bUsesAmmo || WeaponData->bConsumeDirectlyFromReserve || WeaponData->WeaponType == EWeaponType::Beam || bIsReloading || bIsEquipping)
+    {
+        return;
+    }
+
     if (CurrentMagAmmo >= WeaponData->MagazineCapacity || GetReserveAmmo() <= 0) return;
 
     // 샷건: 한 발씩 장전
@@ -181,6 +230,220 @@ void AWeaponBase::StartReload()
         WeaponData->ReloadDuration,
         false
     );
+}
+
+void AWeaponBase::StartBeam()
+{
+    if (!WeaponData || !OwnerPawn) return;
+
+    // 잔탄 확인
+    if (WeaponData->bUsesAmmo)
+    {
+        const bool bHasAmmo = WeaponData->bConsumeDirectlyFromReserve ? (GetReserveAmmo() > 0) : (CurrentMagAmmo > 0);
+        if (!bHasAmmo)
+        {
+            // 버튼을 누른 상태에서 아직 빈 총 소리를 내지 않았을 때만 1회 재생
+            if (!bPlayedEmptySoundThisPress)
+            {
+                bPlayedEmptySoundThisPress = true;
+                if (WeaponData->EmptyDryFireSound)
+                {
+                    UGameplayStatics::PlaySoundAtLocation(this, WeaponData->EmptyDryFireSound, GetActorLocation());
+                }
+            }
+            return;
+        }
+    }
+
+    bIsFiringBeam = true;
+    SetActorTickEnabled(true);
+
+    // 빔 나이아가라 스폰 및 총구 소켓 부착 (기존 이펙트가 있다면 정리)
+    if (ActiveBeamComp)
+    {
+        ActiveBeamComp->Deactivate();
+        ActiveBeamComp->DestroyComponent();
+        ActiveBeamComp = nullptr;
+    }
+
+    // 빔 나이아가라 스폰 및 총구 소켓 부착
+    if (WeaponData->BeamVFX && MeshComp && MeshComp->GetSkeletalMeshAsset())
+    {
+        ActiveBeamComp = UNiagaraFunctionLibrary::SpawnSystemAttached(
+            WeaponData->BeamVFX,
+            MeshComp,
+            WeaponData->MuzzleSocketName,
+            FVector::ZeroVector,
+            FRotator::ZeroRotator,
+            EAttachLocation::SnapToTarget,
+            false // 수동으로 끊을 때까지 유지
+        );
+
+        if (ActiveBeamComp)
+        {
+            ActiveBeamComp->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+            ActiveBeamComp->SetOnlyOwnerSee(true);
+        }
+    }
+
+    // 기존 루프 사운드가 살아있다면 먼저 강제 정지 (중복 재생 원천 차단)
+    if (ActiveBeamAudioComp)
+    {
+        ActiveBeamAudioComp->Stop();
+        ActiveBeamAudioComp->DestroyComponent();
+        ActiveBeamAudioComp = nullptr;
+    }
+
+    // BeamLoopSound 우선 사용, 비어있으면 FireSound를 루프 사운드 컴포넌트로 부착 재생
+    USoundBase* SoundToLoop = WeaponData->BeamLoopSound ? WeaponData->BeamLoopSound : WeaponData->FireSound;
+    if (SoundToLoop)
+    {
+        USceneComponent* AttachTarget = (MeshComp && MeshComp->DoesSocketExist(WeaponData->MuzzleSocketName)) ? MeshComp.Get() : RootComponent.Get();
+        const FName SocketToUse = (AttachTarget == MeshComp) ? WeaponData->MuzzleSocketName : NAME_None;
+
+        ActiveBeamAudioComp = UGameplayStatics::SpawnSoundAttached(
+            SoundToLoop,
+            AttachTarget,
+            SocketToUse,
+            FVector::ZeroVector,
+            EAttachLocation::KeepRelativeOffset,
+            true // 부모 액터/컴포넌트 소멸 시 자동 정리
+        );
+    }
+
+    // 누른 첫 프레임에 즉시 1틱 판정 및 탄약 소모 실행
+    LastFireTime = GetWorld()->GetTimeSeconds();
+    ProcessBeamTick(true);
+}
+
+void AWeaponBase::ProcessBeamTick(bool bConsumeAmmoAndDealDamage)
+{
+    AController* OwnerController = OwnerPawn ? OwnerPawn->GetController() : nullptr;
+    if (!OwnerController)
+    {
+        StopBeam();
+        return;
+    }
+
+    // 1. 데미지 주기(FireRate)가 돌아왔을 때 탄약 차감
+    if (bConsumeAmmoAndDealDamage && WeaponData->bUsesAmmo)
+    {
+        if (WeaponData->bConsumeDirectlyFromReserve)
+        {
+            AFPSCharacter* Character = Cast<AFPSCharacter>(OwnerPawn);
+            if (!Character || Character->ConsumeAmmo(WeaponData->AmmoType, 1) <= 0)
+            {
+                bPlayedEmptySoundThisPress = true;  // 홀드 중 연속 빈 총 소리 방지
+                StopBeam();
+                return;
+            }
+            BroadcastAmmoUpdate();
+        }
+        else
+        {
+            if (CurrentMagAmmo <= 0)
+            {
+                bPlayedEmptySoundThisPress = true;
+                StopBeam();
+                return;
+            }
+            CurrentMagAmmo--;
+            BroadcastAmmoUpdate();
+        }
+    }
+
+    // 2. 카메라 정중앙 기준 라인 트레이스
+    FVector EyeLocation;
+    FRotator EyeRotation;
+    OwnerController->GetPlayerViewPoint(EyeLocation, EyeRotation);
+
+    const FVector ShootDir = EyeRotation.Vector();
+    const FVector TraceEnd = EyeLocation + (ShootDir * WeaponData->Range);
+
+    FCollisionQueryParams QueryParams;
+    QueryParams.AddIgnoredActor(this);
+    QueryParams.AddIgnoredActor(OwnerPawn);
+
+    FHitResult HitResult;
+    const bool bHit = GetWorld()->LineTraceSingleByChannel(
+        HitResult,
+        EyeLocation,
+        TraceEnd,
+        ECC_Visibility,
+        QueryParams
+    );
+
+    const FVector BeamTargetPoint = (bHit && HitResult.bBlockingHit) ? HitResult.ImpactPoint : TraceEnd;
+
+    // 3. 매 프레임 빔 나이아가라 끝점 갱신
+    if (ActiveBeamComp)
+    {
+        ActiveBeamComp->SetVariableVec3(FName(TEXT("User.BeamEnd")), BeamTargetPoint);
+    }
+
+    // 4. 데미지 주기에만 판정, 반동 모션, 소음, 피격 이펙트 적용
+    if (bConsumeAmmoAndDealDamage)
+    {
+        PlayFireAnimation();
+
+        UAISense_Hearing::ReportNoiseEvent(GetWorld(), OwnerPawn->GetActorLocation(), 1.0f, OwnerPawn, 2500.f);
+
+        if (bHit && HitResult.bBlockingHit)
+        {
+            SpawnImpactEffects(HitResult);
+
+            if (AActor* HitActor = HitResult.GetActor())
+            {
+                if (HitActor->IsA(AEnemyBase::StaticClass()))
+                {
+                    const float Now = GetWorld()->GetTimeSeconds();
+                    if (Now - LastBeamHitmarkerTime >= 0.1f)
+                    {
+                        LastBeamHitmarkerTime = Now;
+                        OnEnemyHit.Broadcast();
+                    }
+                }
+
+                UGameplayStatics::ApplyPointDamage(
+                    HitActor,
+                    WeaponData->Damage,
+                    ShootDir,
+                    HitResult,
+                    OwnerController,
+                    this,
+                    UDamageType::StaticClass()
+                );
+            }
+        }
+    }
+}
+
+void AWeaponBase::StopBeam()
+{
+    if (!bIsFiringBeam) return;
+
+    bIsFiringBeam = false;
+    SetActorTickEnabled(false);
+
+    if (ActiveBeamComp)
+    {
+        ActiveBeamComp->Deactivate();
+        ActiveBeamComp->DestroyComponent();
+        ActiveBeamComp = nullptr;
+    }
+
+    // 발사 버튼을 떼는 즉시 루프 사운드 정지 및 제거
+    if (ActiveBeamAudioComp)
+    {
+        ActiveBeamAudioComp->Stop();
+        ActiveBeamAudioComp->DestroyComponent();
+        ActiveBeamAudioComp = nullptr;
+    }
+
+    if (WeaponData && WeaponData->BeamStopSound)
+    {
+        UGameplayStatics::PlaySoundAtLocation(this, WeaponData->BeamStopSound, GetActorLocation());
+    }
 }
 
 void AWeaponBase::PlayFireEffects()
@@ -227,6 +490,8 @@ void AWeaponBase::SpawnImpactEffects(const FHitResult& HitResult)
     {
         // 피격 표면의 수직 방향(ImpactNormal)으로 파티클이 튀도록 회전값 계산
         const FRotator ImpactRotation = HitResult.ImpactNormal.Rotation();
+
+        const FVector SpawnLocation = HitResult.ImpactPoint + (HitResult.ImpactNormal * 1.5f);
 
         UNiagaraFunctionLibrary::SpawnSystemAtLocation(
             GetWorld(),
@@ -460,6 +725,8 @@ void AWeaponBase::FinishEquip()
 
 void AWeaponBase::PlayUnequipAnimation()
 {
+    bPlayedEmptySoundThisPress = false;
+    StopBeam(); // 무기 교체 시 빔 즉시 차단
     CancelReload();
     GetWorldTimerManager().ClearTimer(EquipTimerHandle);
     bIsEquipping = true;
@@ -536,24 +803,27 @@ void AWeaponBase::PerformHitscan()
             QueryParams
         );
 
-        if (bHit && HitResult.GetActor())
+        if (bHit && HitResult.bBlockingHit)
         {
             SpawnImpactEffects(HitResult);
 
-            if (HitResult.GetActor()->IsA(AEnemyBase::StaticClass()))
+            if (AActor* HitActor = HitResult.GetActor())
             {
-                bHitAnyEnemy = true;
-            }
+                if (HitActor->IsA(AEnemyBase::StaticClass()))
+                {
+                    bHitAnyEnemy = true;
+                }
 
-            UGameplayStatics::ApplyPointDamage(
-                HitResult.GetActor(),
-                WeaponData->Damage,
-                ShootDir,
-                HitResult,
-                OwnerController,
-                this,
-                UDamageType::StaticClass()
-            );
+                UGameplayStatics::ApplyPointDamage(
+                    HitActor,
+                    WeaponData->Damage,
+                    ShootDir,
+                    HitResult,
+                    OwnerController,
+                    this,
+                    UDamageType::StaticClass()
+                );
+            }
         }
     }
 
@@ -679,3 +949,30 @@ void AWeaponBase::BeginPlay()
 	Super::BeginPlay();
 	
 }
+
+void AWeaponBase::Tick(float DeltaTime)
+{
+    Super::Tick(DeltaTime);
+
+    if (!bIsFiringBeam)
+    {
+        SetActorTickEnabled(false);
+        return;
+    }
+
+    if (!WeaponData || !OwnerPawn || bIsEquipping || bIsReloading)
+    {
+        StopBeam();
+        return;
+    }
+
+    const float CurrentTime = GetWorld()->GetTimeSeconds();
+    const bool bShouldDealTickDamage = (CurrentTime - LastFireTime >= WeaponData->FireRate);
+    if (bShouldDealTickDamage)
+    {
+        LastFireTime = CurrentTime;
+    }
+
+    ProcessBeamTick(bShouldDealTickDamage);
+}
+

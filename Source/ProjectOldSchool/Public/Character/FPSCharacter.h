@@ -208,6 +208,7 @@ protected:
     void StopSprint();
     void FireWeapon();
     void FireWeaponPressed();
+    void FireWeaponReleased();
     void ReloadWeapon();
     void TryInteract();
 

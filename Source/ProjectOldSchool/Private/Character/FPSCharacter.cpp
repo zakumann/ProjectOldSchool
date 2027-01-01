@@ -225,6 +225,8 @@ void AFPSCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
             // Started: 새로 누른 순간에만 샷건 재장전을 끊고 발사
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AFPSCharacter::FireWeaponPressed);
             EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Triggered, this, &AFPSCharacter::FireWeapon);
+            EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &AFPSCharacter::FireWeaponReleased);
+            EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this, &AFPSCharacter::FireWeaponReleased);
         }
 
         if (ReloadAction)
@@ -502,6 +504,14 @@ void AFPSCharacter::FireWeaponPressed()
     }
 }
 
+void AFPSCharacter::FireWeaponReleased()
+{
+    if (CurrentWeapon)
+    {
+        CurrentWeapon->StopFire();
+    }
+}
+
 void AFPSCharacter::ReloadWeapon()
 {
     if (CurrentWeapon)
@@ -767,6 +777,7 @@ void AFPSCharacter::Die()
     bIsSwappingWeapon = false;
     if (CurrentWeapon)
     {
+        CurrentWeapon->StopFire();
         CurrentWeapon->CancelReload();
     }
     OnInteractTargetChanged.Broadcast(false, FText::GetEmpty());

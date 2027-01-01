@@ -18,7 +18,8 @@ enum class EWeaponType : uint8
 {
 	Melee       UMETA(DisplayName = "주먹/근접"),
 	Hitscan     UMETA(DisplayName = "히트스캔"),
-    Projectile  UMETA(DisplayName = "투사체")
+    Projectile  UMETA(DisplayName = "투사체"),
+    Beam        UMETA(DisplayName = "빔")
 };
 
 UENUM(BlueprintType)
@@ -93,6 +94,10 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo")
     bool bUsesAmmo = true; // 주먹은 false, 권총/산탄총은 true
 
+    // True면 탄창/재장전 없이 캐릭터의 예비 탄약 풀(AmmoPool)에서 직접 차감 (퀘이크 라이트닝건/하프라이프 글루온건 방식)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
+    bool bConsumeDirectlyFromReserve = false;
+
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
     EAmmoType AmmoType = EAmmoType::Pistol;
 
@@ -104,6 +109,16 @@ public:
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ammo", meta = (EditCondition = "bUsesAmmo"))
     float ReloadDuration = 1.5f; // 재장전 소요 시간(초)
+
+    // --- 비주얼 이펙트 (Niagara VFX) ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    FName MuzzleSocketName = FName("MuzzleSocket"); // 총기 메시의 총구 소켓 이름
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    TObjectPtr<UNiagaraSystem> MuzzleFlashVFX; // 총구 화염 (주먹은 None)
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
+    TObjectPtr<UNiagaraSystem> DefaultImpactVFX; // 벽/바닥 피격 시 스파크 및 먼지
 
     // ---  한 발씩 장전 (샷건, 드럼형 유탄발사기 등) ---
     // True면 재장전 몽타주의 Start -> Loop(1발) -> End 순서로 재장전
@@ -149,15 +164,16 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|Audio")
     TObjectPtr<USoundBase> ReloadSound; // 재장전 효과음
 
-    // --- 비주얼 이펙트 (Niagara VFX) ---
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
-    FName MuzzleSocketName = FName("MuzzleSocket"); // 총기 메시의 총구 소켓 이름
+    // --- Beam 무기 전용 설정 ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Beam", meta = (EditCondition = "WeaponType == EWeaponType::Beam"))
+    TObjectPtr<USoundBase> BeamLoopSound; // 누르고 있는 동안 반복 재생될 빔 사운드 (SoundWave/Cue에 Looping 체크 권장)
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
-    TObjectPtr<UNiagaraSystem> MuzzleFlashVFX; // 총구 화염 (주먹은 None)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Beam", meta = (EditCondition = "WeaponType == EWeaponType::Beam"))
+    TObjectPtr<USoundBase> BeamStopSound; // 빔이 끊길 때 재생할 잔향음 (선택 사항)
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
-    TObjectPtr<UNiagaraSystem> DefaultImpactVFX; // 벽/바닥 피격 시 스파크 및 먼지
+    // --- 빔(Beam) 무기 전용 설정 ---
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Beam", meta = (EditCondition = "WeaponType == EWeaponType::Beam"))
+    TObjectPtr<UNiagaraSystem> BeamVFX; // 빔 나이아가라 (User.BeamEnd 벡터 파라미터로 끝점 전달)
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects|VFX")
     TObjectPtr<UNiagaraSystem> FleshImpactVFX; // 적(EnemyBase) 피격 시 혈흔 이펙트

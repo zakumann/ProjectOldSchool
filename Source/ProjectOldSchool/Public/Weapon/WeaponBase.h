@@ -8,6 +8,8 @@
 
 class USkeletalMeshComponent;
 class UWeaponDataAsset;
+class UNiagaraComponent;
+class UAudioComponent;
 
 // UI 갱신용 델리게이트 (현재 탄창 탄약, 예비 탄약, 탄약 사용 여부)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnAmmoChangedSignature, int32, CurrentMagAmmo, int32, ReserveAmmo, bool, bUsesAmmo);
@@ -25,6 +27,7 @@ public:
 	void InitializeWeapon(UWeaponDataAsset* InData, APawn* InOwnerPawn, USkeletalMeshComponent* InArmMesh);
 
 	virtual void Fire();
+	virtual void StopFire(); // 발사 버튼을 뗐을 때 호출
 	virtual void StartReload();
 	void CancelReload(); // 무기 교체 시 재장전 중단용
 	void InterruptReloadByFire(); // 발사 버튼을 "새로 누른" 순간 호출
@@ -66,6 +69,8 @@ protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
 
+	virtual void Tick(float DeltaTime) override;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<USkeletalMeshComponent> MeshComp;
 
@@ -77,6 +82,20 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> OwnerArmMesh;
+
+	UPROPERTY()
+	TObjectPtr<UNiagaraComponent> ActiveBeamComp;
+
+	UPROPERTY()
+	TObjectPtr<UAudioComponent> ActiveBeamAudioComp;
+
+	bool bIsFiringBeam = false;
+	bool bPlayedEmptySoundThisPress = false; // 이번 클릭(홀드) 중 빈 총 사운드 재생 여부
+	float LastBeamHitmarkerTime = -999.f; // 빔 히트마커가 너무 빠르게 겹쳐 울리는 것 방지
+
+	void StartBeam();
+	void StopBeam();
+	void ProcessBeamTick(bool bConsumeAmmoAndDealDamage);
 
 	// --- 탄약 상태 ---
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Ammo")
